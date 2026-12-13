@@ -161,6 +161,7 @@ export interface ReportItem {
   status: "open" | "resolved";
   created_at: string;
   exam_title?: string;
+  title?: string;
 }
 export const REPORT_REASONS = [
   { value: "wrong_answer", label: "Sai đáp án", desc: "Đáp án công bố bị sai hoặc hệ thống chấm sai kết quả" },

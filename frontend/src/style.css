@@ -8691,8 +8691,8 @@ td {
 
 /* Highlighted suggested answer box */
 .admin-report-suggested-box {
-  background: rgba(16, 185, 129, 0.08);
-  border: 1px solid rgba(16, 185, 129, 0.3);
+  background: var(--amber-light);
+  border: 1px dashed var(--amber);
   border-radius: 8px;
   padding: 10px 14px;
   display: flex;
@@ -8706,11 +8706,8 @@ td {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  color: #059669;
+  color: var(--text);
   text-transform: uppercase;
-}
-:root[data-theme="dark"] .suggested-box-label {
-  color: #34d399;
 }
 .suggested-box-val {
   font-size: 14px;
@@ -8738,11 +8735,87 @@ td {
 /* Actions */
 .admin-report-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-top: 4px;
   padding-top: 10px;
   border-top: 1px solid var(--line);
+}
+
+.report-review {
+  display: grid;
+  gap: 16px;
+  max-width: 900px;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+.report-review > .button {
+  justify-self: start;
+}
+.report-review header h2,
+.report-review h3,
+.report-review p {
+  margin: 0;
+}
+.report-review header h2:focus {
+  outline: none;
+}
+.report-review header p {
+  margin-top: 4px;
+}
+.report-review-section {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  padding: clamp(12px, 3vw, 24px);
+}
+.report-review-section h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.report-review-answer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 12px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.report-review-answer input {
+  flex: none;
+  width: auto;
+  margin: 0;
+}
+.report-review-answer select {
+  width: auto;
+  max-width: 100%;
+}
+.report-review-answer-content {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.report-review-answer-content > span {
+  display: inline-block;
+  margin-inline-end: 12px;
+}
+.report-proposal {
+  padding: 12px;
+  border: 1px dashed var(--amber);
+  border-radius: 8px;
+  background: var(--amber-light);
+}
+.report-proposal p {
+  margin-top: 4px;
+  white-space: pre-wrap;
+}
+@media (max-width: 540px) {
+  .report-review > .button {
+    justify-self: stretch;
+  }
 }
 
 /* ==========================================================================

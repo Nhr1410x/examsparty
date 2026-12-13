@@ -52,12 +52,14 @@ import {
 } from "./components";
 import { ExamEditor, ExamPreview } from "./contribution";
 import { Pagination } from "./pages";
+import { ReportQuestionReview } from "./report-review";
 import {
   emptyQuestion,
   ExamCard,
   ExamContent,
   normalizeExamPayload,
   Question,
+  ReportItem,
   Submission,
   template,
   typeLabels,
@@ -3631,33 +3633,19 @@ function Reports() {
     [filter, setFilter] = useState<"all" | "open" | "resolved">("all"),
     [revision, setRevision] = useState(0),
     [issue, setIssue] = useState<unknown>(null),
-    [busyId, setBusyId] = useState<string | null>(null);
+    [busyId, setBusyId] = useState<string | null>(null),
+    [reviewing, setReviewing] = useState<ReportItem | null>(null),
+    [accepted, setAccepted] = useState(false);
 
   const filterQuery = filter === "all" ? "" : `&status=${filter}`;
   const { data, error, loading } = useLoad<{
-    items: {
-      id: string;
-      exam_id?: string | null;
-      question_id?: string | null;
-      reason: string;
-      suggested_answer?: string | null;
-      message: string;
-      details?: {
-        question_label?: string;
-        question_content?: string;
-        client_id?: string;
-        current_answer?: string;
-      };
-      status: string;
-      created_at: string;
-      exam_title?: string;
-      title?: string;
-    }[];
+    items: ReportItem[];
     total?: number;
   }>(`/admin/reports?page=${page}${filterQuery}`, revision);
 
   async function toggleStatus(id: string, currentStatus: string) {
     setBusyId(id);
+    setAccepted(false);
     setIssue(null);
     try {
       const nextStatus = currentStatus === "open" ? "resolved" : "open";
@@ -3669,6 +3657,18 @@ function Reports() {
       setBusyId(null);
     }
   }
+
+  if (reviewing) return (
+    <ReportQuestionReview
+      report={reviewing}
+      onBack={() => setReviewing(null)}
+      onAccepted={() => {
+        setAccepted(true);
+        setReviewing((item) => item?.id === reviewing.id ? null : item);
+        setRevision((n) => n + 1);
+      }}
+    />
+  );
 
   return (
     <>
@@ -3714,6 +3714,7 @@ function Reports() {
       </div>
 
       <ErrorMessage error={error || issue} />
+      {accepted && <Notice>Đã cập nhật câu hỏi và xử lý báo cáo.</Notice>}
 
       {loading ? (
         <Loading />
@@ -3727,6 +3728,7 @@ function Reports() {
               };
               const questionLabel = r.details?.question_label || "Câu hỏi";
               const examName = r.exam_title || r.title || "";
+              const hasQuestion = r.question_id || (r.exam_id && (r.details?.client_id || r.details?.question_content));
 
               return (
                 <article
@@ -3776,9 +3778,22 @@ function Reports() {
 
                   {/* Actions bar */}
                   <div className="admin-report-actions">
+                    {hasQuestion && (
+                      <button
+                        type="button"
+                        className="button small primary button-step-press"
+                        onClick={() => {
+                          setIssue(null);
+                          setAccepted(false);
+                          setReviewing(r);
+                        }}
+                      >
+                        <Eye size={15} /> Mở câu hỏi
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className={`button small button-step-press ${r.status === "open" ? "primary" : "secondary"}`}
+                      className={`button small button-step-press ${r.status === "open" && !hasQuestion ? "primary" : "secondary"}`}
                       disabled={busyId === r.id}
                       onClick={() => toggleStatus(r.id, r.status)}
                     >
@@ -3795,7 +3810,7 @@ function Reports() {
                       )}
                     </button>
 
-                    {r.exam_id && (
+                    {r.exam_id && !hasQuestion && (
                       <Link
                         to={`/exams/${r.exam_id}`}
                         target="_blank"

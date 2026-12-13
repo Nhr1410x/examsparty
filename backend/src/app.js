@@ -25,6 +25,19 @@ const secret = () => randomBytes(32).toString("hex");
 const uuid = z.uuid();
 const httpError = (status, message) =>
   Object.assign(new Error(message), { status });
+const reportReasonLabels = {
+  wrong_answer: "Báo lỗi: Sai đáp án",
+  unclear_explanation: "Báo lỗi: Lời giải/giải thích chưa hợp lý",
+  content_error: "Báo lỗi: Đề bài có sai sót/thiếu số liệu",
+  display_error: "Báo lỗi: Lỗi công thức hoặc hiển thị hình ảnh",
+  other: "Báo lỗi nội dung câu hỏi",
+};
+const defaultReportMessage = ({ suggested_answer, reason }) =>
+  suggested_answer?.trim()
+    ? `Đề xuất đáp án: ${suggested_answer.trim()}`
+    : Object.hasOwn(reportReasonLabels, reason)
+      ? reportReasonLabels[reason]
+      : `Báo lỗi: ${reason}`;
 const pagination = (req) =>
   z
     .object({
@@ -491,27 +504,12 @@ export function createApp(db, config) {
       if (!qCheck.rowCount) questionId = null;
     }
 
-    let finalMessage = parsed.message.trim();
-    if (!finalMessage) {
-      if (parsed.suggested_answer.trim()) {
-        finalMessage = `Đề xuất đáp án: ${parsed.suggested_answer.trim()}`;
-      } else {
-        const reasonLabels = {
-          wrong_answer: "Báo lỗi: Sai đáp án",
-          unclear_explanation: "Báo lỗi: Lời giải/giải thích chưa hợp lý",
-          content_error: "Báo lỗi: Đề bài có sai sót/thiếu số liệu",
-          display_error: "Báo lỗi: Lỗi công thức hoặc hiển thị hình ảnh",
-          other: "Báo lỗi nội dung câu hỏi",
-        };
-        finalMessage = reasonLabels[parsed.reason] || `Báo lỗi: ${parsed.reason}`;
-      }
-    }
-
     const reportId = randomUUID();
     const details = {
       question_label: parsed.question_label,
       question_content: parsed.question_content,
       ...parsed.details,
+      suggested_explanation: parsed.message,
     };
 
     await db.query(
@@ -523,7 +521,7 @@ export function createApp(db, config) {
         questionId,
         parsed.reason,
         parsed.suggested_answer.trim() || null,
-        finalMessage,
+        parsed.message || defaultReportMessage(parsed),
         JSON.stringify(details),
       ],
     );
@@ -2194,6 +2192,53 @@ export function createApp(db, config) {
     });
     res.status(201).json({ id });
   });
+  async function updateQuestion(client, id, content, status, version = null) {
+    const updated = await client.query(
+      `UPDATE questions SET content=$1,status=$2,version=version+1,updated_at=$3
+       WHERE id=$4 AND ($5::integer IS NULL OR (version=$5 AND status=$2))`,
+      [JSON.stringify(content), status, new Date(), id, version],
+    );
+    if (!updated.rowCount) {
+      if (version !== null)
+        throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
+      throw httpError(404, "Không tìm thấy câu hỏi.");
+    }
+    if (status === "published") {
+      const links = (
+        await client.query(
+          "SELECT exam_id FROM exam_questions WHERE question_id=$1 ORDER BY exam_id",
+          [id],
+        )
+      ).rows;
+      for (const { exam_id } of links) {
+        const exam = (
+          await client.query(
+            "SELECT content,status FROM exams WHERE id=$1 FOR UPDATE",
+            [exam_id],
+          )
+        ).rows[0];
+        if (!exam || exam.status === "deleted") continue;
+        const link = (
+          await client.query(
+            "SELECT position FROM exam_questions WHERE exam_id=$1 AND question_id=$2",
+            [exam_id, id],
+          )
+        ).rows[0];
+        if (!link) continue;
+        const questions = exam.content.questions;
+        questions[link.position] = {
+          ...content,
+          client_id: questions[link.position].client_id,
+        };
+        const revised = examSchema.parse({ ...exam.content, questions });
+        await client.query(
+          "UPDATE exams SET content=$1,version=version+1,updated_at=$2 WHERE id=$3",
+          [JSON.stringify(revised), new Date(), exam_id],
+        );
+      }
+      await publishAssets({ questions: [content] }, client);
+    }
+  }
   app.put("/api/admin/questions/:id", async (req, res) => {
     uuid.parse(req.params.id);
     const { content: raw, status } = z
@@ -2205,38 +2250,7 @@ export function createApp(db, config) {
       content = questionSchema.parse(raw);
     await checkAssets({ questions: [content] }, req);
     await transaction(db, async (client) => {
-      const updated = await client.query(
-        "UPDATE questions SET content=$1,status=$2,version=version+1,updated_at=$3 WHERE id=$4",
-        [JSON.stringify(content), status, new Date(), req.params.id],
-      );
-      if (!updated.rowCount) throw httpError(404, "Không tìm thấy câu hỏi.");
-      const links = (
-        await client.query(
-          "SELECT exam_id,position FROM exam_questions WHERE question_id=$1",
-          [req.params.id],
-        )
-      ).rows;
-      for (const link of status === "published" ? links : []) {
-        const exam = (
-          await client.query(
-            "SELECT content,status FROM exams WHERE id=$1 FOR UPDATE",
-            [link.exam_id],
-          )
-        ).rows[0];
-        if (exam.status === "deleted") continue;
-        const questions = exam.content.questions;
-        questions[link.position] = {
-          ...content,
-          client_id: questions[link.position].client_id,
-        };
-        const revised = examSchema.parse({ ...exam.content, questions });
-        await client.query(
-          "UPDATE exams SET content=$1,version=version+1,updated_at=$2 WHERE id=$3",
-          [JSON.stringify(revised), new Date(), link.exam_id],
-        );
-      }
-      if (status === "published")
-        await publishAssets({ questions: [content] }, client);
+      await updateQuestion(client, req.params.id, content, status);
       await audit(
         client,
         req,
@@ -2363,6 +2377,141 @@ export function createApp(db, config) {
       page,
       limit,
     });
+  });
+  async function readReport(client, id, lock = false) {
+    const report = (
+      await client.query(`SELECT * FROM reports WHERE id=$1${lock ? " FOR UPDATE" : ""}`, [id])
+    ).rows[0];
+    if (!report) throw httpError(404, "Không tìm thấy báo lỗi.");
+    return report;
+  }
+  async function readReportedQuestion(client, report) {
+    const bankQuestion = async (id) => (
+      await client.query(
+        "SELECT id,content,status,version FROM questions WHERE id=$1 AND status <> 'deleted'",
+        [id],
+      )
+    ).rows[0];
+    if (report.question_id) {
+      const question = await bankQuestion(report.question_id);
+      if (question) return { question, canUseCurrentOrder: true };
+    } else if (report.exam_id) {
+      const exam = (
+        await client.query(
+          "SELECT id,content,version FROM exams WHERE id=$1 AND status <> 'deleted'",
+          [report.exam_id],
+        )
+      ).rows[0];
+      const { client_id, question_content } = report.details || {};
+      const preview = typeof question_content === "string" ? question_content.trim() : "";
+      const matches = (exam?.content.questions || [])
+        .map((q, position) => ({ q, position }))
+        .filter(({ q }) => client_id
+          ? q.client_id === client_id
+          : preview && q.prompt.map((b) => b.value || "").join(" ").trim() === preview);
+      if (matches.length === 1) {
+        const { q, position } = matches[0];
+        const link = (
+          await client.query(
+            "SELECT question_id FROM exam_questions WHERE exam_id=$1 AND position=$2",
+            [exam.id, position],
+          )
+        ).rows[0];
+        const question = link && await bankQuestion(link.question_id);
+        const context = {
+          currentOrder: q.options?.map(({ id }) => id),
+          canUseCurrentOrder: !exam.content.settings?.shuffle_options,
+        };
+        return question?.status === "published"
+          ? { question, ...context }
+          : { question: { id: exam.id, content: q, version: exam.version }, exam, position, ...context };
+      }
+    }
+    throw httpError(404, "Không xác định được câu hỏi từ báo cáo này.");
+  }
+  function reportExplanation(report) {
+    const { message, details } = report;
+    if (typeof details?.suggested_explanation === "string")
+      return details.suggested_explanation;
+    return message === defaultReportMessage(report) ? "" : message;
+  }
+  app.get("/api/admin/reports/:id/question", async (req, res) => {
+    const report = await readReport(db, uuid.parse(req.params.id));
+    const { question, currentOrder, canUseCurrentOrder } = await readReportedQuestion(db, report);
+    res.json({
+      target: { id: question.id, version: question.version },
+      question: question.content,
+      suggested_answer: report.suggested_answer,
+      suggested_explanation: reportExplanation(report),
+      option_order: Array.isArray(report.details?.option_order)
+        ? report.details.option_order
+        : canUseCurrentOrder ? currentOrder ?? question.content.options?.map(({ id }) => id) : undefined,
+      status: report.status,
+    });
+  });
+  app.post("/api/admin/reports/:id/accept", async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const { target, correct_option_ids, statement_answers } = z.strictObject({
+      target: z.strictObject({ id: uuid, version: z.number().int().positive() }),
+      correct_option_ids: z.array(z.string()).min(1).max(20).optional(),
+      statement_answers: z.record(z.string(), z.boolean()).optional(),
+    }).parse(req.body);
+    await transaction(db, async (client) => {
+      const report = await readReport(client, id, true);
+      if (report.status !== "open")
+        throw httpError(409, "Báo cáo này đã được xử lý.");
+      const { question, exam, position } = await readReportedQuestion(client, report);
+      if (question.id !== target.id || question.version !== target.version)
+        throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
+
+      const suggestedAnswer = report.suggested_answer?.trim();
+      const explanation = reportExplanation(report).trim();
+      if (!suggestedAnswer && !explanation)
+        throw httpError(400, "Báo cáo chưa có đề xuất để chấp nhận.");
+      const content = { ...question.content };
+      if (explanation) content.explanation = [{ type: "text", value: explanation }];
+      if (suggestedAnswer) {
+        if (content.type === "single_choice" || content.type === "multiple_choice") {
+          if (!correct_option_ids)
+            throw httpError(400, "Vui lòng chọn phương án đúng trước khi lưu.");
+          content.answer = { ...content.answer, correct_option_ids };
+        } else if (content.type === "true_false") {
+          const keys = Object.keys(statement_answers || {});
+          if (!keys.length || keys.some((id) => !content.statements.some((s) => s.id === id)))
+            throw httpError(400, "Vui lòng chọn Đúng hoặc Sai cho nhận định cần sửa.");
+          content.statements = content.statements.map((s) => ({
+            ...s,
+            answer: Object.hasOwn(statement_answers, s.id) ? statement_answers[s.id] : s.answer,
+          }));
+        } else if (content.type === "short_answer") {
+          content.answer = { ...content.answer, accepted: [suggestedAnswer] };
+          if (!Number.isFinite(Number(suggestedAnswer.replace(",", "."))))
+            delete content.answer.numeric_tolerance;
+        } else {
+          content.explanation = [{ type: "text", value: suggestedAnswer }, ...content.explanation];
+        }
+      }
+      const revised = questionSchema.parse(content);
+      if (exam) {
+        exam.content.questions[position] = revised;
+        const updated = await client.query(
+          "UPDATE exams SET content=$1,version=version+1,updated_at=$2 WHERE id=$3 AND version=$4 AND status <> 'deleted'",
+          [JSON.stringify(exam.content), new Date(), exam.id, target.version],
+        );
+        if (!updated.rowCount)
+          throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
+      } else {
+        await updateQuestion(client, question.id, revised, question.status, target.version);
+        if (report.exam_id && !report.question_id) {
+          const current = await readReportedQuestion(client, report);
+          if (current.question.id !== question.id)
+            throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
+        }
+      }
+      await client.query("UPDATE reports SET status='resolved' WHERE id=$1", [id]);
+      await audit(client, req, "accept", "report", id, `Chấp nhận đề xuất cho câu hỏi ${revised.client_id}`);
+    });
+    res.json({ ok: true, status: "resolved" });
   });
   app.put("/api/admin/reports/:id", async (req, res) => {
     uuid.parse(req.params.id);

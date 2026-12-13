@@ -755,6 +755,7 @@ export function Detail() {
                     context={{
                       examId: exam.id,
                       examTitle: exam.title,
+                      question: q,
                       questionLabel: `Câu ${i + 1}`,
                       questionPromptText: getPromptPlainText(q.prompt),
                     }}
@@ -1166,6 +1167,7 @@ export function Questions() {
                     <QuestionReportButton
                       context={{
                         questionId: q.id,
+                        question: q,
                         questionLabel: `Câu ${(page - 1) * 12 + i + 1}`,
                         questionPromptText: getPromptPlainText(q.prompt),
                       }}

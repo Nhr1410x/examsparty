@@ -4,7 +4,7 @@ import request from "supertest";
 import { createMemoryDatabase } from "../dev/memory-db.js";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
-import { seed } from "../src/seed.js";
+import { sampleExam, seed } from "../src/seed.js";
 
 test("reports: per-question reporting, suggested answers, reason options, and admin resolution", async () => {
   const db = createMemoryDatabase();
@@ -112,4 +112,80 @@ test("reports: per-question reporting, suggested answers, reason options, and ad
   assert.equal(resolvedReportsRes.status, 200);
   assert.equal(resolvedReportsRes.body.total, 1);
   assert.equal(resolvedReportsRes.body.items[0].id, report1Id);
+
+  const correctionExam = examsRes.body.items.find(({ title }) => title === sampleExam.title);
+  assert(correctionExam);
+  const { content: exam } = (await db.query("SELECT content FROM exams WHERE id=$1", [correctionExam.id])).rows[0];
+  const position = exam.questions.findIndex((q) => q.type === "single_choice");
+  const question = exam.questions[position];
+  assert(question);
+  const corrected = question.options.find((o) => !question.answer.correct_option_ids.includes(o.id));
+  const optionOrder = [corrected.id, ...question.options.filter((o) => o.id !== corrected.id).map((o) => o.id)];
+  const correction = await post(guestAgent, "/api/reports").send({
+    exam_id: correctionExam.id,
+    question_label: "Câu 99",
+    question_content: question.prompt.map((b) => b.value || "").join(" ").trim(),
+    details: { client_id: question.client_id, option_order: optionOrder },
+    reason: "wrong_answer",
+    suggested_answer: "A",
+    message: "Đây là lời giải đã được đối chiếu.",
+  });
+  assert.equal(correction.status, 201);
+  const path = `/api/admin/reports/${correction.body.id}`;
+  const review = await adminAgent.get(`${path}/question`);
+  assert.equal(review.status, 200);
+  assert.equal(review.body.question.client_id, question.client_id);
+  assert.deepEqual(review.body.option_order, optionOrder);
+  assert.equal(review.body.suggested_explanation, "Đây là lời giải đã được đối chiếu.");
+  assert.equal((await guestAgent.get(`${path}/question`)).status, 401);
+  const acceptance = { target: review.body.target, correct_option_ids: [corrected.id] };
+  assert.equal((await post(guestAgent, `${path}/accept`).send(acceptance)).status, 401);
+  assert.equal((await post(adminAgent, `${path}/accept`).send({
+    ...acceptance,
+    target: { ...acceptance.target, version: acceptance.target.version + 1 },
+  })).status, 409);
+  assert.equal((await post(adminAgent, `${path}/accept`).send({ ...acceptance, correct_option_ids: ["missing"] })).status, 400);
+  const accepted = await post(adminAgent, `${path}/accept`).send(acceptance);
+  assert.equal(accepted.status, 200, JSON.stringify(accepted.body));
+  assert.equal(accepted.body.status, "resolved");
+  const after = await adminAgent.get(`${path}/question`);
+  assert.equal(after.body.status, "resolved");
+  assert.deepEqual(after.body.question.answer.correct_option_ids, [corrected.id]);
+  assert.deepEqual(after.body.question.explanation, [{ type: "text", value: "Đây là lời giải đã được đối chiếu." }]);
+  const revised = (await db.query("SELECT content FROM exams WHERE id=$1", [correctionExam.id])).rows[0].content;
+  assert.deepEqual(revised.questions[position], after.body.question);
+  assert.equal((await post(adminAgent, `${path}/accept`).send(acceptance)).status, 409);
+
+  const legacyQuestion = await post(guestAgent, "/api/reports").send({
+    exam_id: correctionExam.id,
+    question_content: question.prompt.map((b) => b.value || "").join(" ").trim(),
+    suggested_answer: "B",
+  });
+  await db.query("UPDATE reports SET details=$1 WHERE id=$2", [
+    JSON.stringify({ question_content: question.prompt.map((b) => b.value || "").join(" ").trim() }),
+    legacyQuestion.body.id,
+  ]);
+  const legacyReview = await adminAgent.get(`/api/admin/reports/${legacyQuestion.body.id}/question`);
+  assert.equal(legacyReview.status, 200);
+  assert.equal(legacyReview.body.question.client_id, question.client_id);
+  assert.equal(legacyReview.body.suggested_explanation, "");
+  assert.equal(legacyReview.body.option_order, undefined);
+
+  const draft = await put(adminAgent, `/api/admin/questions/${after.body.target.id}`).send({
+    status: "draft",
+    content: { ...after.body.question, prompt: [{ type: "text", value: "Câu hỏi bản nháp" }] },
+  });
+  assert.equal(draft.status, 200);
+  const legacyPath = `/api/admin/reports/${legacyQuestion.body.id}`;
+  const examReview = await adminAgent.get(`${legacyPath}/question`);
+  assert.equal(examReview.body.target.id, correctionExam.id);
+  assert.deepEqual(examReview.body.question.prompt, question.prompt);
+  assert.equal((await post(adminAgent, `${legacyPath}/accept`).send({
+    target: examReview.body.target,
+    correct_option_ids: question.answer.correct_option_ids,
+  })).status, 200);
+  const revisedExam = (await db.query("SELECT content FROM exams WHERE id=$1", [correctionExam.id])).rows[0].content;
+  const bankDraft = (await db.query("SELECT content FROM questions WHERE id=$1", [after.body.target.id])).rows[0].content;
+  assert.deepEqual(revisedExam.questions[position].prompt, question.prompt);
+  assert.equal(bankDraft.prompt[0].value, "Câu hỏi bản nháp");
 });

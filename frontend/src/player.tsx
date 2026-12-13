@@ -361,6 +361,7 @@ function PlayerSession({ initial }: { initial: Attempt }) {
                 context={{
                   examId: attempt.exam_id,
                   examTitle: attempt.snapshot.title,
+                  question: q,
                   questionLabel: `Câu ${index + 1}`,
                   questionPromptText: getPromptPlainText(q.prompt),
                 }}
@@ -391,6 +392,7 @@ function PlayerSession({ initial }: { initial: Attempt }) {
                   context={{
                     examId: attempt.exam_id,
                     examTitle: attempt.snapshot.title,
+                    question: q,
                     questionLabel: `Câu ${index + 1}`,
                     questionPromptText: getPromptPlainText(q.prompt),
                     currentAnswer: JSON.stringify(attempt.feedback[q.client_id].answer || ""),
@@ -882,6 +884,7 @@ export function Results() {
                     context={{
                       examId: data.exam_id,
                       examTitle: data.snapshot.title,
+                      question: currentQ,
                       questionLabel: `Câu ${safeReviewIndex + 1}`,
                       questionPromptText: getPromptPlainText(currentQ.prompt),
                       currentAnswer: JSON.stringify(currentQ.answer || ""),
@@ -913,6 +916,7 @@ export function Results() {
                   context={{
                     examId: data.exam_id,
                     examTitle: data.snapshot.title,
+                    question: currentQ,
                     questionLabel: `Câu ${safeReviewIndex + 1}`,
                     questionPromptText: getPromptPlainText(currentQ.prompt),
                     currentAnswer: JSON.stringify(currentQ.answer || ""),
@@ -1181,6 +1185,7 @@ export function Results() {
                           context={{
                             examId: data.exam_id,
                             examTitle: data.snapshot.title,
+                            question: q,
                             questionLabel: `Câu ${origIdx + 1}`,
                             questionPromptText: getPromptPlainText(q.prompt),
                             currentAnswer: JSON.stringify(q.answer || ""),
@@ -1210,6 +1215,7 @@ export function Results() {
                         context={{
                           examId: data.exam_id,
                           examTitle: data.snapshot.title,
+                          question: q,
                           questionLabel: `Câu ${origIdx + 1}`,
                           questionPromptText: getPromptPlainText(q.prompt),
                           currentAnswer: JSON.stringify(q.answer || ""),

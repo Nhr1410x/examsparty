@@ -2,12 +2,13 @@ import { useState } from "react";
 import { Flag, X, Send, CheckCircle2, BookOpen } from "lucide-react";
 import { api } from "./api";
 import { ErrorMessage } from "./components";
-import { REPORT_REASONS } from "./types";
+import { REPORT_REASONS, type Question } from "./types";
 
 export interface QuestionReportContext {
   examId?: string;
   examTitle?: string;
   questionId?: string;
+  question?: Question;
   questionLabel?: string; // e.g. "Câu 3"
   questionPromptText?: string;
   currentAnswer?: string;
@@ -56,6 +57,8 @@ export function QuestionReportModal({
         details: {
           exam_title: context.examTitle || "",
           current_answer: context.currentAnswer || "",
+          client_id: context.question?.client_id,
+          option_order: context.question?.options?.map(({ id }) => id),
         },
       });
 
