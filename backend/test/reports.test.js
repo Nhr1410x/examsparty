@@ -156,6 +156,36 @@ test("reports: per-question reporting, suggested answers, reason options, and ad
   assert.deepEqual(revised.questions[position], after.body.question);
   assert.equal((await post(adminAgent, `${path}/accept`).send(acceptance)).status, 409);
 
+  const shortQuestion = exam.questions.find((q) => q.type === "short_answer");
+  assert(shortQuestion);
+  const manualReport = await post(guestAgent, "/api/reports").send({
+    exam_id: correctionExam.id,
+    reason: "wrong_answer",
+    details: { client_id: shortQuestion.client_id },
+  });
+  assert.equal(manualReport.status, 201);
+  const editPath = `/api/admin/reports/${manualReport.body.id}/question`;
+  const manualReview = await adminAgent.get(editPath);
+  assert.equal(manualReview.status, 200);
+  assert.equal(manualReview.body.suggested_answer, null);
+  const manualEdit = {
+    target: manualReview.body.target,
+    changes: {
+      answer: { ...shortQuestion.answer, accepted: ["6"] },
+      explanation: [{ type: "math", value: "|A\\cup B|=6" }],
+    },
+  };
+  assert.equal((await put(guestAgent, editPath).send(manualEdit)).status, 401);
+  const manuallySaved = await put(adminAgent, editPath).send(manualEdit);
+  assert.equal(manuallySaved.status, 200, JSON.stringify(manuallySaved.body));
+  assert.equal(manuallySaved.body.target.version, manualReview.body.target.version + 1);
+  assert.equal((await put(adminAgent, editPath).send(manualEdit)).status, 409);
+  const manuallyReviewed = await adminAgent.get(editPath);
+  assert.equal(manuallyReviewed.body.status, "open");
+  assert.deepEqual(manuallyReviewed.body.question, { ...shortQuestion, ...manualEdit.changes });
+  const manuallyRevisedExam = (await db.query("SELECT content FROM exams WHERE id=$1", [correctionExam.id])).rows[0].content;
+  assert.deepEqual(manuallyRevisedExam.questions.find((q) => q.client_id === shortQuestion.client_id), manuallyReviewed.body.question);
+
   const legacyQuestion = await post(guestAgent, "/api/reports").send({
     exam_id: correctionExam.id,
     question_content: question.prompt.map((b) => b.value || "").join(" ").trim(),
@@ -180,12 +210,22 @@ test("reports: per-question reporting, suggested answers, reason options, and ad
   const examReview = await adminAgent.get(`${legacyPath}/question`);
   assert.equal(examReview.body.target.id, correctionExam.id);
   assert.deepEqual(examReview.body.question.prompt, question.prompt);
-  assert.equal((await post(adminAgent, `${legacyPath}/accept`).send({
+  const options = question.options.map((option) => option.id === corrected.id
+    ? { ...option, content: [{ type: "text", value: "Phương án đã sửa" }] }
+    : option);
+  const editedCopy = await put(adminAgent, `${legacyPath}/question`).send({
     target: examReview.body.target,
+    changes: { options },
+  });
+  assert.equal(editedCopy.status, 200, JSON.stringify(editedCopy.body));
+  assert.equal((await post(adminAgent, `${legacyPath}/accept`).send({
+    target: editedCopy.body.target,
     correct_option_ids: question.answer.correct_option_ids,
   })).status, 200);
   const revisedExam = (await db.query("SELECT content FROM exams WHERE id=$1", [correctionExam.id])).rows[0].content;
   const bankDraft = (await db.query("SELECT content FROM questions WHERE id=$1", [after.body.target.id])).rows[0].content;
   assert.deepEqual(revisedExam.questions[position].prompt, question.prompt);
+  assert.deepEqual(revisedExam.questions[position].options, options);
+  assert.deepEqual(bankDraft.options, question.options);
   assert.equal(bankDraft.prompt[0].value, "Câu hỏi bản nháp");
 });

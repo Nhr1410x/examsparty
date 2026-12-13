@@ -1609,13 +1609,15 @@ export function QuestionEditor({
   q,
   onChange,
   onRemove,
+  answersOnly = false,
   defaultViewMode = "split",
   viewMode: controlledViewMode,
   onViewModeChange,
 }: {
   q: Question;
   onChange: (q: Question) => void;
-  onRemove: () => void;
+  onRemove?: () => void;
+  answersOnly?: boolean;
   defaultViewMode?: "split" | "edit" | "preview";
   viewMode?: "split" | "edit" | "preview";
   onViewModeChange?: (mode: "split" | "edit" | "preview") => void;
@@ -1628,7 +1630,7 @@ export function QuestionEditor({
   const viewMode = controlledViewMode ?? internalViewMode;
 
   useEffect(() => {
-    if (controlledViewMode !== undefined) return;
+    if (answersOnly || controlledViewMode !== undefined) return;
     const handleSync = (e: Event) => {
       const custom = e as CustomEvent<"split" | "edit" | "preview">;
       if (
@@ -1640,7 +1642,7 @@ export function QuestionEditor({
     };
     window.addEventListener(QUESTION_VIEW_MODE_EVENT, handleSync);
     return () => window.removeEventListener(QUESTION_VIEW_MODE_EVENT, handleSync);
-  }, [controlledViewMode]);
+  }, [answersOnly, controlledViewMode]);
 
   const changeViewMode = (mode: "split" | "edit" | "preview") => {
     setQuestionViewModePreference(mode);
@@ -1672,8 +1674,8 @@ export function QuestionEditor({
     onChange(next);
   }
 
-  const renderEditForm = () => (
-    <div className="question-workspace-edit-col">
+  const questionFields = !answersOnly && (
+    <>
       <div className="form-grid">
         <label className="field">
           Dạng câu hỏi
@@ -1723,7 +1725,12 @@ export function QuestionEditor({
           minHeight={240}
         />
       </div>
+    </>
+  );
 
+  const renderEditForm = () => (
+    <div className="question-workspace-edit-col">
+      {questionFields}
       {/* Options for single_choice / multiple_choice */}
       {(q.type === "single_choice" || q.type === "multiple_choice") && (
         <div className="question-options-section" style={{ marginTop: 16 }}>
@@ -2004,24 +2011,27 @@ export function QuestionEditor({
         />
       </div>
 
-      {/* Tags */}
-      <label className="field" style={{ marginTop: 16 }}>
-        Thẻ chủ đề (cách nhau bằng dấu phẩy)
-        <input
-          value={q.tags.join(", ")}
-          onChange={(e) =>
-            update({
-              tags: e.target.value
-                .split(",")
-                .map((s) => s.trim())
-                .filter(Boolean),
-            })
-          }
-          placeholder="Ví dụ: Đạo hàm, Hình học không gian, Python..."
-        />
-      </label>
+      {!answersOnly && (
+        <label className="field" style={{ marginTop: 16 }}>
+          Thẻ chủ đề (cách nhau bằng dấu phẩy)
+          <input
+            value={q.tags.join(", ")}
+            onChange={(e) =>
+              update({
+                tags: e.target.value
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              })
+            }
+            placeholder="Ví dụ: Đạo hàm, Hình học không gian, Python..."
+          />
+        </label>
+      )}
     </div>
   );
+
+  if (answersOnly) return renderEditForm();
 
   return (
     <div className="question-editor panel">

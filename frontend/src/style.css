@@ -8758,7 +8758,8 @@ td {
 .report-review p {
   margin: 0;
 }
-.report-review header h2:focus {
+.report-review header h2:focus,
+.report-review-section h3:focus {
   outline: none;
 }
 .report-review header p {
@@ -8775,6 +8776,28 @@ td {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+.report-review-heading,
+.report-review-actions {
+  gap: 8px 12px;
+}
+.report-review-workspace,
+.report-review-reference {
+  display: grid;
+  align-items: start;
+  gap: 16px;
+  min-width: 0;
+}
+.report-review-fields {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (min-width: 1200px) {
+  .report-review-workspace {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
 }
 .report-review-answer {
   display: flex;
@@ -8815,6 +8838,9 @@ td {
 @media (max-width: 540px) {
   .report-review > .button {
     justify-self: stretch;
+  }
+  .report-review-actions > .button {
+    width: 100%;
   }
 }
 
