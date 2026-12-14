@@ -36,6 +36,7 @@ import {
   Landmark,
 } from "lucide-react";
 import { api, date, useLoad } from "./api";
+import { enterAttemptFullscreen, startAttempt } from "./attempt";
 import {
   Blocks,
   Empty,
@@ -53,7 +54,6 @@ import {
   ExamContent,
   Question,
   Recent,
-  Attempt,
   Response,
   typeLabels,
 } from "./types";
@@ -604,13 +604,11 @@ export function Detail() {
     [report, setReport] = useState(""),
     [reported, setReported] = useState(false);
   async function start(mode: "practice" | "exam") {
+    if (!id) return;
     setBusy(true);
     setIssue(null);
     try {
-      const attempt = await api<Attempt>("/attempts", "POST", {
-        exam_id: id,
-        mode,
-      });
+      const attempt = await startAttempt(id, mode);
       navigate(`/attempts/${attempt.id}`);
     } catch (e) {
       setIssue(e);
@@ -849,10 +847,7 @@ export function RecentPage() {
 
   async function handleStartPersonalExam(exam: ExamCard, mode: "practice" | "exam") {
     try {
-      const attempt = await api<Attempt>("/attempts", "POST", {
-        exam_id: exam.id,
-        mode,
-      });
+      const attempt = await startAttempt(exam.id, mode);
       navigate(`/attempts/${attempt.id}`);
     } catch (err) {
       setDeleteError(err);
@@ -1025,6 +1020,12 @@ export function RecentPage() {
                 <Link
                   className="recent-item panel"
                   key={r.id}
+                  onClick={(event) => {
+                    if (r.status === "active" && event.button === 0 && !event.ctrlKey &&
+                        !event.metaKey && !event.shiftKey && !event.altKey) {
+                      enterAttemptFullscreen();
+                    }
+                  }}
                   to={`/attempts/${r.id}${r.status === "submitted" ? "/results" : ""}`}
                 >
                   <span className="subject-icon green">

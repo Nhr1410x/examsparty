@@ -845,6 +845,14 @@ pre {
   max-width: 1360px;
   padding: 24px 32px 48px;
 }
+.app-content.playing {
+  min-height: 100dvh;
+  transition: none;
+}
+.app-content.playing main {
+  max-width: none;
+  padding: 20px clamp(16px, 3vw, 56px) 28px;
+}
 .app-content.exam-mode .player-grid {
   grid-template-columns: minmax(0, 1fr) 280px;
   gap: 28px;
@@ -6610,9 +6618,14 @@ td {
 
 /* Focused Question Container */
 .player-focused-layout {
-  max-width: 960px;
-  margin: 0 auto;
   width: 100%;
+}
+.player-fullscreen {
+  background: var(--surface);
+  border-color: var(--line);
+}
+.focused-panel .question-actions .button {
+  font-size: 13px;
 }
 .focused-panel {
   padding: 28px 32px;
@@ -6622,8 +6635,42 @@ td {
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.03);
 }
 @media (max-width: 768px) {
-  .focused-panel {
-    padding: 20px 16px;
+  .app-content.exam-mode .focused-panel {
+    padding: 18px 14px;
+  }
+  .player-heading {
+    align-items: stretch;
+    gap: 12px;
+  }
+  .player-heading h1 {
+    margin-bottom: 0;
+  }
+  .player-heading-main .player-fullscreen {
+    margin-left: auto;
+  }
+  .player-header-actions {
+    gap: 8px;
+  }
+  .player-header-actions .button {
+    flex: 1 0 auto;
+    padding-inline: 10px;
+    min-height: 42px;
+  }
+  .matrix-inline-open-btn {
+    display: none;
+  }
+  .player-header-actions .timer {
+    width: auto;
+    padding: 6px 10px;
+    gap: 6px;
+  }
+  .player-header-actions .timer small {
+    display: none;
+  }
+}
+@media (max-width: 480px) {
+  .matrix-toggle-btn > span:first-of-type {
+    display: none;
   }
 }
 

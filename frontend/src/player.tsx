@@ -17,8 +17,11 @@ import {
   LayoutDashboard,
   ListFilter,
   LayoutGrid,
+  Maximize2,
+  Minimize2,
 } from "lucide-react";
 import { api, ApiError, useLoad } from "./api";
+import { enterAttemptFullscreen, leaveAttemptFullscreen, startAttempt } from "./attempt";
 import {
   AnswerInput,
   Badge,
@@ -57,10 +60,46 @@ const answered = (v: Response | undefined) =>
 export function Player() {
   const { id } = useParams();
   const { data, error, loading } = useLoad<Attempt>(`/attempts/${id}`);
+  useEffect(() => () => void leaveAttemptFullscreen(), []);
+  useEffect(() => {
+    if (!loading && !data) void leaveAttemptFullscreen();
+  }, [loading, data]);
   if (loading) return <Loading />;
-  if (error || !data) return <ErrorMessage error={error} />;
+  if (error || !data) return (
+    <>
+      <ErrorMessage error={error} />
+      <Link className="button secondary" to="/recent">Về không gian học tập</Link>
+    </>
+  );
   return <PlayerSession key={data.id} initial={data} />;
 }
+
+function FullscreenButton() {
+  const [active, setActive] = useState(() => Boolean(document.fullscreenElement));
+  useEffect(() => {
+    const update = () => setActive(Boolean(document.fullscreenElement));
+    document.addEventListener("fullscreenchange", update);
+    update();
+    return () => document.removeEventListener("fullscreenchange", update);
+  }, []);
+  if (!document.fullscreenEnabled) return null;
+  const label = active ? "Thoát toàn màn hình" : "Toàn màn hình";
+  return (
+    <button
+      type="button"
+      className="icon-button player-fullscreen"
+      aria-label={label}
+      title={label}
+      onClick={() => {
+        if (active) void document.exitFullscreen().catch(() => {});
+        else enterAttemptFullscreen();
+      }}
+    >
+      {active ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+    </button>
+  );
+}
+
 function PlayerSession({ initial }: { initial: Attempt }) {
   const navigate = useNavigate(),
     id = initial.id;
@@ -261,6 +300,7 @@ function PlayerSession({ initial }: { initial: Attempt }) {
               <Save size={13} />
               {status}
             </span>
+            <FullscreenButton />
           </div>
           <h1>{attempt.snapshot.title}</h1>
         </div>
@@ -685,10 +725,7 @@ export function Results() {
   async function retry() {
     setBusy(true);
     try {
-      const a = await api<Attempt>("/attempts", "POST", {
-        exam_id: data!.exam_id,
-        mode: data!.mode,
-      });
+      const a = await startAttempt(data!.exam_id, data!.mode);
       navigate(`/attempts/${a.id}`);
     } catch (e) {
       setIssue(e);

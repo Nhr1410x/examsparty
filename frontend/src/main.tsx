@@ -7,6 +7,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useMatch,
 } from "react-router-dom";
 import {
   BookOpen,
@@ -55,7 +56,9 @@ function Layout() {
     [demo, setDemo] = useState(false);
   const location = useLocation();
   const isAttempt = location.pathname.startsWith("/attempts/");
+  const isPlaying = Boolean(useMatch("/attempts/:id"));
   const isAdmin = location.pathname.startsWith("/admin");
+  const showNavigation = !isAdmin && !isPlaying;
   const [collapsed, setCollapsed] = useState(() => isAttempt || isAdmin);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
 
@@ -172,14 +175,14 @@ function Layout() {
       <a className="skip-link" href="#main">
         Đến nội dung chính
       </a>
-      {!isAdmin && open && (
+      {showNavigation && open && (
         <button
           className="nav-backdrop"
           aria-label="Đóng điều hướng"
           onClick={() => setOpen(false)}
         />
       )}
-      {!isAdmin && (
+      {showNavigation && (
         <aside className={`sidebar ${open ? "open" : ""} ${collapsed ? "collapsed" : ""}`}>
           <div className="sidebar-top-row">
             <Link className="brand" to="/">
@@ -242,9 +245,9 @@ function Layout() {
         </aside>
       )}
       <div
-        className={`app-content ${collapsed || isAdmin ? "expanded" : ""} ${isAttempt ? "exam-mode" : ""} ${isAdmin ? "admin-mode" : ""}`}
+        className={`app-content ${collapsed || !showNavigation ? "expanded" : ""} ${isAttempt ? "exam-mode" : ""} ${isAdmin ? "admin-mode" : ""} ${isPlaying ? "playing" : ""}`}
       >
-        {!isAdmin && (
+        {showNavigation && (
           <header className="topbar">
             <div className="row">
               <button
@@ -295,7 +298,7 @@ function Layout() {
             </div>
           </header>
         )}
-        {demo && (
+        {demo && !isPlaying && (
           <div className="demo-banner">
             Bản xem thử trên máy • Dữ liệu trong bộ nhớ sẽ mất khi khởi động
             lại.
@@ -331,7 +334,7 @@ function Layout() {
             </Routes>
           </Suspense>
         </main>
-        {!isAdmin && (
+        {showNavigation && (
           <footer>
             <span>© {new Date().getFullYear()} Examsparty</span>
             <Link to="/privacy">Thông tin riêng tư</Link>

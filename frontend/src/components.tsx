@@ -21,8 +21,8 @@ import {
 } from "lucide-react";
 const MathContent = lazy(() => import("./math"));
 import { api, ApiError, download } from "./api";
+import { startAttempt } from "./attempt";
 import {
-  Attempt,
   Block,
   ExamCard,
   GradedQuestion,
@@ -2174,7 +2174,7 @@ export function GeneratePersonalExamModal({
     setError(null);
     setBusy(true);
     try {
-      const exam = await api<ExamCard>("/personal-exams/generate", "POST", {
+      const generated = api<ExamCard>("/personal-exams/generate", "POST", {
         subject: selectedSubject,
         question_count: Math.min(questionCount, maxAvailable),
         time_limit_minutes: timeLimit,
@@ -2182,13 +2182,11 @@ export function GeneratePersonalExamModal({
       });
 
       if (startNow) {
-        const attempt = await api<Attempt>("/attempts", "POST", {
-          exam_id: exam.id,
-          mode,
-        });
+        const attempt = await startAttempt(generated.then((exam) => exam.id), mode);
         onClose();
         navigate(`/attempts/${attempt.id}`);
       } else {
+        const exam = await generated;
         if (onCreated) onCreated(exam);
         onClose();
       }
