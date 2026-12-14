@@ -156,6 +156,10 @@ export interface ReportItem {
     question_content?: string;
     client_id?: string;
     current_answer?: string;
+    option_order?: string[];
+    error_detail?: string;
+    wrong_option_ids?: string[];
+    suggested_explanation?: string;
     [key: string]: unknown;
   };
   status: "open" | "resolved";
@@ -168,6 +172,7 @@ export const REPORT_REASONS = [
   { value: "unclear_explanation", label: "Giải thích chưa hợp lý", desc: "Lời giải thiếu bước, khó hiểu hoặc mâu thuẫn" },
   { value: "content_error", label: "Đề bài có sai sót / thiếu số liệu", desc: "Đề bị thiếu dữ kiện, sai chính tả hoặc nhầm đề" },
   { value: "display_error", label: "Lỗi hiển thị công thức / hình ảnh", desc: "Công thức toán bị vỡ hoặc ảnh minh họa không tải được" },
+  { value: "duplicate_question", label: "Trùng câu hỏi", desc: "Câu hỏi này lặp lại nội dung của một câu khác" },
   { value: "other", label: "Vấn đề khác", desc: "Góp ý hoặc phản ánh các vấn đề khác về câu hỏi" },
 ] as const;
 

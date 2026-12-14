@@ -896,6 +896,17 @@ body:has(.admin-portal-layout) {
   overflow: hidden !important;
   flex: 1;
 }
+.admin-mode .demo-banner + main .admin-portal-layout {
+  height: 100%;
+}
+@media (min-width: 901px) {
+  .admin-mode .demo-banner + main .admin-portal-layout {
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .admin-mode .demo-banner + main :is(.admin-sidebar, .admin-portal-content) {
+    height: auto;
+  }
+}
 .admin-portal-layout {
   display: grid;
   grid-template-columns: 260px minmax(0, 1fr);
@@ -8386,6 +8397,24 @@ td {
   transform: rotate(-10deg) scale(1.1);
 }
 
+html:has(.report-modal-backdrop[open]) {
+  overflow: hidden;
+}
+
+dialog.report-modal-backdrop {
+  width: 100%;
+  height: 100dvh;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  border: 0;
+  color: var(--text);
+  padding: 16px;
+}
+.report-modal-backdrop::backdrop {
+  background: transparent;
+}
+
 /* Question Report Modal */
 .report-modal-backdrop {
   position: fixed;
@@ -8501,6 +8530,66 @@ td {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+.report-form-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+  overflow-wrap: anywhere;
+}
+.report-form .report-field-label {
+  flex-wrap: wrap;
+}
+.report-form legend {
+  margin-bottom: 7px;
+}
+.report-options-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.report-option {
+  display: flex;
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+.report-option strong {
+  flex-shrink: 0;
+}
+.report-option span {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  color: var(--muted);
+}
+.report-option:hover {
+  border-color: var(--green);
+}
+.report-option:has(:checked) {
+  background: var(--green-light);
+  border-color: var(--green);
+}
+.report-option:has(:checked) span {
+  display: block;
+  color: var(--text);
+}
+.report-option input,
+.report-reason-chip input {
+  margin: 0;
+  cursor: pointer;
+}
+@media (max-width: 500px) {
+  .report-options-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 /* Report Form Fields */
@@ -8832,8 +8921,96 @@ td {
   border-top: 1px solid var(--line);
 }
 
+button.admin-report-question-snippet {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+button.admin-report-question-snippet:hover {
+  border-color: var(--green);
+  background: var(--green-light);
+}
+.admin-report-message .message-text,
+.report-error-detail p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.report-review .report-editor {
+  scroll-margin-top: 24px;
+}
+.report-editor-toolbar {
+  position: sticky;
+  top: 0;
+  background: var(--surface);
+  padding-block: 8px;
+  z-index: 3;
+}
+.report-editor-toolbar > :not(:first-child) {
+  margin-top: 8px;
+}
+.report-editor :is(input, select, textarea, button) {
+  scroll-margin-block-start: 150px;
+}
+.report-editor .form-grid {
+  gap: 10px;
+}
+.report-editor .field {
+  min-width: 0;
+}
+.report-editor .question-prompt-edit-wrap textarea {
+  min-height: 96px !important;
+}
+.report-editor .question-explanation-edit-wrap textarea {
+  min-height: 110px !important;
+}
+.report-error-detail {
+  border-left: 3px solid var(--amber);
+  padding: 2px 12px;
+}
+.report-error-detail p {
+  margin-top: 4px;
+}
+.report-flagged {
+  color: var(--red);
+}
+.report-editor-toolbar .button.danger-text {
+  color: var(--red);
+  border-color: var(--red-border);
+}
+.report-editor-toolbar .button.danger-text:hover {
+  border-color: var(--red);
+  background: var(--red-light);
+}
+.report-delete-dialog {
+  width: min(460px, calc(100% - 32px));
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  box-shadow: var(--shadow-md);
+  max-height: 86dvh;
+}
+.report-delete-dialog::backdrop {
+  background: rgb(8 24 28 / 45%);
+}
+.report-review .report-delete-dialog > * + * {
+  margin-top: 16px;
+}
+.report-delete-dialog .report-review-actions {
+  justify-content: end;
+}
+.report-delete-preview {
+  background: var(--subtle);
+  border-radius: var(--radius-md);
+  padding: 12px;
+  max-height: 24dvh;
+  overflow: auto;
+}
 .report-review {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
   max-width: 900px;
   margin-inline: auto;
@@ -8887,6 +9064,9 @@ td {
   .report-review-workspace {
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
   }
+  .report-review .report-edit-jump {
+    display: none;
+  }
 }
 .report-review-answer {
   display: flex;
@@ -8929,6 +9109,9 @@ td {
     justify-self: stretch;
   }
   .report-review-actions > .button {
+    flex: auto;
+  }
+  .report-editor-toolbar .report-review-actions {
     width: 100%;
   }
 }

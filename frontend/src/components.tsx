@@ -1609,7 +1609,7 @@ export function QuestionEditor({
   q,
   onChange,
   onRemove,
-  answersOnly = false,
+  embedded = false,
   defaultViewMode = "split",
   viewMode: controlledViewMode,
   onViewModeChange,
@@ -1617,7 +1617,7 @@ export function QuestionEditor({
   q: Question;
   onChange: (q: Question) => void;
   onRemove?: () => void;
-  answersOnly?: boolean;
+  embedded?: boolean;
   defaultViewMode?: "split" | "edit" | "preview";
   viewMode?: "split" | "edit" | "preview";
   onViewModeChange?: (mode: "split" | "edit" | "preview") => void;
@@ -1627,10 +1627,11 @@ export function QuestionEditor({
   );
   const [showGuide, setShowGuide] = useState(false);
 
+  const [tagInput, setTagInput] = useState<string | null>(null);
   const viewMode = controlledViewMode ?? internalViewMode;
 
   useEffect(() => {
-    if (answersOnly || controlledViewMode !== undefined) return;
+    if (embedded || controlledViewMode !== undefined) return;
     const handleSync = (e: Event) => {
       const custom = e as CustomEvent<"split" | "edit" | "preview">;
       if (
@@ -1642,7 +1643,7 @@ export function QuestionEditor({
     };
     window.addEventListener(QUESTION_VIEW_MODE_EVENT, handleSync);
     return () => window.removeEventListener(QUESTION_VIEW_MODE_EVENT, handleSync);
-  }, [answersOnly, controlledViewMode]);
+  }, [embedded, controlledViewMode]);
 
   const changeViewMode = (mode: "split" | "edit" | "preview") => {
     setQuestionViewModePreference(mode);
@@ -1654,6 +1655,12 @@ export function QuestionEditor({
 
   function setType(type: Question["type"]) {
     const next = { ...q, type };
+    if (q.options && (type === "single_choice" || type === "multiple_choice")) {
+      const ids = q.answer?.correct_option_ids ?? [];
+      next.answer = type === "single_choice" ? { correct_option_ids: ids.slice(0, 1) } : q.answer;
+      onChange(next);
+      return;
+    }
     delete next.options;
     delete next.statements;
     delete next.answer;
@@ -1674,7 +1681,7 @@ export function QuestionEditor({
     onChange(next);
   }
 
-  const questionFields = !answersOnly && (
+  const questionFields = (
     <>
       <div className="form-grid">
         <label className="field">
@@ -1696,7 +1703,7 @@ export function QuestionEditor({
             type="number"
             min="0"
             max="100"
-            step="0.5"
+            step="any"
             value={q.points}
             onChange={(e) => update({ points: Number(e.target.value) })}
           />
@@ -1722,7 +1729,7 @@ export function QuestionEditor({
           value={q.prompt}
           onChange={(prompt) => update({ prompt })}
           allowSplit={false}
-          minHeight={240}
+          minHeight={embedded ? 96 : 240}
         />
       </div>
     </>
@@ -2007,31 +2014,26 @@ export function QuestionEditor({
           value={q.explanation}
           onChange={(explanation) => update({ explanation })}
           allowSplit={false}
-          minHeight={160}
+          minHeight={embedded ? 110 : 160}
         />
       </div>
 
-      {!answersOnly && (
-        <label className="field" style={{ marginTop: 16 }}>
-          Thẻ chủ đề (cách nhau bằng dấu phẩy)
-          <input
-            value={q.tags.join(", ")}
-            onChange={(e) =>
-              update({
-                tags: e.target.value
-                  .split(",")
-                  .map((s) => s.trim())
-                  .filter(Boolean),
-              })
-            }
-            placeholder="Ví dụ: Đạo hàm, Hình học không gian, Python..."
-          />
-        </label>
-      )}
+      <label className="field" style={{ marginTop: 16 }}>
+        Thẻ chủ đề (cách nhau bằng dấu phẩy)
+        <input
+          value={tagInput ?? q.tags.join(", ")}
+          onChange={(e) => {
+            setTagInput(e.target.value);
+            update({ tags: e.target.value.split(",").map((tag) => tag.trim()).filter(Boolean) });
+          }}
+          onBlur={() => setTagInput(null)}
+          placeholder="Ví dụ: Đạo hàm, Hình học không gian, Python..."
+        />
+      </label>
     </div>
   );
 
-  if (answersOnly) return renderEditForm();
+  if (embedded) return renderEditForm();
 
   return (
     <div className="question-editor panel">

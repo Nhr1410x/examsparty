@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { Flag, X, Send, CheckCircle2, BookOpen } from "lucide-react";
 import { api } from "./api";
 import { ErrorMessage } from "./components";
@@ -31,17 +31,51 @@ export function QuestionReportModal({
   onClose: () => void;
   context: QuestionReportContext;
 }) {
-  const [reason, setReason] = useState<string>("wrong_answer");
+  if (!isOpen) return null;
+  return (
+    <ReportDialog
+      key={context.questionId || context.question?.client_id || context.questionLabel}
+      context={context}
+      onClose={onClose}
+    />
+  );
+}
+
+function ReportDialog({
+  context,
+  onClose,
+}: {
+  context: QuestionReportContext;
+  onClose: () => void;
+}) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const closeTimer = useRef<number | undefined>(undefined);
+  const [reason, setReason] = useState<(typeof REPORT_REASONS)[number]["value"]>("wrong_answer");
+  const [errorDetail, setErrorDetail] = useState("");
+  const [wrongOptionIds, setWrongOptionIds] = useState<string[]>([]);
   const [suggestedAnswer, setSuggestedAnswer] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState<unknown>(null);
   const [success, setSuccess] = useState(false);
 
-  if (!isOpen) return null;
+  const duplicate = reason === "duplicate_question";
+  const question = context.question;
+  const trueFalse = question?.type === "true_false";
+  const options = trueFalse ? question.statements : question?.options;
+
+  useLayoutEffect(() => {
+    const element = dialog.current!;
+    element.showModal?.();
+    return () => {
+      window.clearTimeout(closeTimer.current);
+      element.close?.();
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (busy) return;
     setIssue(null);
     setBusy(true);
 
@@ -50,23 +84,22 @@ export function QuestionReportModal({
         exam_id: context.examId || null,
         question_id: context.questionId || null,
         question_label: context.questionLabel || "",
-        question_content: context.questionPromptText || "",
+        question_content: context.questionPromptText?.slice(0, 3000) || "",
         reason,
-        suggested_answer: suggestedAnswer.trim(),
-        message: message.trim(),
+        suggested_answer: duplicate ? "" : suggestedAnswer.trim(),
+        message: duplicate ? "" : message.trim(),
         details: {
           exam_title: context.examTitle || "",
           current_answer: context.currentAnswer || "",
-          client_id: context.question?.client_id,
-          option_order: context.question?.options?.map(({ id }) => id),
+          client_id: question?.client_id,
+          option_order: options?.map(({ id }) => id),
+          error_detail: errorDetail.trim(),
+          wrong_option_ids: duplicate ? [] : wrongOptionIds,
         },
       });
 
       setSuccess(true);
-      setTimeout(() => {
-        setSuccess(false);
-        onClose();
-      }, 1800);
+      closeTimer.current = window.setTimeout(onClose, 1800);
     } catch (err) {
       setIssue(err);
     } finally {
@@ -75,11 +108,15 @@ export function QuestionReportModal({
   }
 
   return (
-    <div
+    <dialog
+      ref={dialog}
       className="report-modal-backdrop"
-      role="dialog"
       aria-modal="true"
       aria-labelledby="report-modal-title"
+      onCancel={(e) => {
+        e.preventDefault();
+        if (!busy) onClose();
+      }}
       onClick={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
@@ -112,18 +149,8 @@ export function QuestionReportModal({
           </button>
         </div>
 
-        {/* Question snippet preview */}
-        {context.questionPromptText && (
-          <div className="report-question-preview">
-            <span className="preview-label">
-              <BookOpen size={13} /> Nội dung câu hỏi đang báo:
-            </span>
-            <p className="preview-text">{context.questionPromptText}</p>
-          </div>
-        )}
-
         {success ? (
-          <div className="report-success-state">
+          <div className="report-success-state" role="status">
             <CheckCircle2 size={40} className="report-success-icon" />
             <h4>Đã gửi phản ánh thành công!</h4>
             <p className="muted small">
@@ -133,67 +160,123 @@ export function QuestionReportModal({
           </div>
         ) : (
           <form className="report-form" onSubmit={handleSubmit}>
-            {/* Reason selector pills */}
-            <div className="report-field-group">
-              <label className="report-field-label">
-                Vấn đề gặp phải <span className="required-star">*</span>
-              </label>
-              <div className="report-reasons-grid" role="radiogroup" aria-label="Chọn lý do báo lỗi">
-                {REPORT_REASONS.map((r) => {
-                  const active = reason === r.value;
-                  return (
-                    <button
-                      key={r.value}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      className={`report-reason-chip ${active ? "active" : ""}`}
-                      onClick={() => setReason(r.value)}
+            <div className="report-form-body">
+              {context.questionPromptText && (
+                <div className="report-question-preview">
+                  <span className="preview-label">
+                    <BookOpen size={13} /> Nội dung câu hỏi
+                  </span>
+                  <p className="preview-text">{context.questionPromptText}</p>
+                </div>
+              )}
+
+              <fieldset disabled={busy}>
+                <legend className="report-field-label">
+                  Vấn đề gặp phải <span className="required-star">*</span>
+                </legend>
+                <div className="report-reasons-grid">
+                  {REPORT_REASONS.map(({ value, label, desc }) => (
+                    <label
+                      key={value}
+                      className={`report-reason-chip${reason === value ? " active" : ""}`}
+                      title={desc}
                     >
-                      <span className={`chip-indicator ${active ? "checked" : ""}`} />
-                      <span className="chip-label">{r.label}</span>
-                    </button>
-                  );
-                })}
+                      <input
+                        type="radio"
+                        name="report-reason"
+                        value={value}
+                        checked={reason === value}
+                        onChange={() => setReason(value)}
+                        required
+                      />
+                      {label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+
+              <div className="report-field-group">
+                <label className="report-field-label" htmlFor="report-error-detail">
+                  {duplicate ? "Câu hỏi bị trùng" : "Nội dung bị sai"}
+                  <span className="optional-tag">(tùy chọn)</span>
+                </label>
+                <textarea
+                  id="report-error-detail"
+                  className="report-textarea"
+                  rows={2}
+                  placeholder={duplicate
+                    ? "Ghi số câu hoặc nội dung của câu trùng với câu này."
+                    : "Ghi lại phần bị sai hoặc mô tả lỗi bạn thấy."}
+                  maxLength={3000}
+                  value={errorDetail}
+                  onChange={(e) => setErrorDetail(e.target.value)}
+                  disabled={busy}
+                />
               </div>
-            </div>
 
-            {/* Suggested correct answer */}
-            <div className="report-field-group">
-              <label className="report-field-label" htmlFor="report-suggested-answer">
-                Đáp án đúng theo bạn <span className="optional-tag">(tùy chọn)</span>
-              </label>
-              <input
-                id="report-suggested-answer"
-                type="text"
-                className="report-text-input"
-                placeholder="Ví dụ: Phương án B (hoặc kết quả 24 m/s)..."
-                maxLength={500}
-                value={suggestedAnswer}
-                onChange={(e) => setSuggestedAnswer(e.target.value)}
-              />
-              <span className="report-input-hint">
-                Điền phương án trắc nghiệm hoặc giá trị kết quả mà bạn cho là chính xác.
-              </span>
-            </div>
+              {!duplicate && options && options.length > 0 && (
+                <fieldset disabled={busy}>
+                  <legend className="report-field-label">
+                    {trueFalse ? "Nhận định có lỗi" : "Phương án có lỗi"}
+                    <span className="optional-tag">(nếu có, chọn một hoặc nhiều)</span>
+                  </legend>
+                  <div className="report-options-grid">
+                    {options.map(({ id, content }, index) => {
+                      const preview = getPromptPlainText(content) || content[0]?.alt || "Hình ảnh";
+                      const checked = wrongOptionIds.includes(id);
+                      return (
+                        <label key={id} className="report-option" title={preview}>
+                          <input
+                            type="checkbox"
+                            value={id}
+                            checked={checked}
+                            onChange={() => setWrongOptionIds(checked
+                              ? wrongOptionIds.filter((item) => item !== id)
+                              : [...wrongOptionIds, id])}
+                          />
+                          <strong>{trueFalse ? `Ý ${index + 1}` : String.fromCharCode(65 + index)}</strong>
+                          <span>{preview}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              )}
 
-            {/* Detailed reason / explanation */}
-            <div className="report-field-group">
-              <label className="report-field-label" htmlFor="report-message-text">
-                Giải thích lý do & đề xuất chỉnh sửa <span className="optional-tag">(tùy chọn)</span>
-              </label>
-              <textarea
-                id="report-message-text"
-                className="report-textarea"
-                rows={3}
-                placeholder="Nêu rõ bước giải chưa hợp lý, điểm mâu thuẫn hoặc công thức cần chỉnh sửa..."
-                maxLength={2000}
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-              />
-              <span className="report-input-hint">
-                Mô tả chi tiết giúp ban chuyên môn rà soát nhanh chóng và chính xác hơn.
-              </span>
+              {!duplicate && (
+                <>
+                  <div className="report-field-group">
+                    <label className="report-field-label" htmlFor="report-suggested-answer">
+                      Đáp án đúng theo bạn <span className="optional-tag">(tùy chọn)</span>
+                    </label>
+                    <input
+                      id="report-suggested-answer"
+                      type="text"
+                      className="report-text-input"
+                      placeholder={trueFalse ? "Ví dụ, ý 1 đúng, ý 2 sai" : "Nhập đáp án bạn cho là đúng"}
+                      maxLength={500}
+                      value={suggestedAnswer}
+                      onChange={(e) => setSuggestedAnswer(e.target.value)}
+                      disabled={busy}
+                    />
+                  </div>
+                  <div className="report-field-group">
+                    <label className="report-field-label" htmlFor="report-message-text">
+                      Lời giải đề xuất <span className="optional-tag">(tùy chọn)</span>
+                    </label>
+                    <textarea
+                      id="report-message-text"
+                      className="report-textarea"
+                      rows={2}
+                      placeholder="Viết lời giải đúng để ban biên tập đối chiếu."
+                      maxLength={2000}
+                      value={message}
+                      onChange={(e) => setMessage(e.target.value)}
+                      disabled={busy}
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             <ErrorMessage error={issue} />
@@ -214,13 +297,13 @@ export function QuestionReportModal({
                 disabled={busy}
               >
                 <Send size={15} />
-                <span>{busy ? "Đang gửi…" : "Gửi báo lỗi"}</span>
+                {busy ? "Đang gửi…" : "Gửi báo lỗi"}
               </button>
             </div>
           </form>
         )}
       </div>
-    </div>
+    </dialog>
   );
 }
 

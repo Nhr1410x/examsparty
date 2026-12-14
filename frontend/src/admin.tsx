@@ -3622,6 +3622,7 @@ function Logs() {
 }
 const REASON_MAP: Record<string, { label: string; tone: string }> = {
   wrong_answer: { label: "Sai đáp án", tone: "danger" },
+  duplicate_question: { label: "Trùng câu hỏi", tone: "amber" },
   unclear_explanation: { label: "Giải thích chưa hợp lý", tone: "amber" },
   content_error: { label: "Đề bài sai sót / thiếu số liệu", tone: "purple" },
   display_error: { label: "Lỗi công thức / hình ảnh", tone: "blue" },
@@ -3635,7 +3636,7 @@ function Reports() {
     [issue, setIssue] = useState<unknown>(null),
     [busyId, setBusyId] = useState<string | null>(null),
     [reviewing, setReviewing] = useState<ReportItem | null>(null),
-    [accepted, setAccepted] = useState(false);
+    [notice, setNotice] = useState("");
 
   const filterQuery = filter === "all" ? "" : `&status=${filter}`;
   const { data, error, loading } = useLoad<{
@@ -3645,7 +3646,7 @@ function Reports() {
 
   async function toggleStatus(id: string, currentStatus: string) {
     setBusyId(id);
-    setAccepted(false);
+    setNotice("");
     setIssue(null);
     try {
       const nextStatus = currentStatus === "open" ? "resolved" : "open";
@@ -3658,12 +3659,18 @@ function Reports() {
     }
   }
 
+  function openReview(report: ReportItem) {
+    setIssue(null);
+    setNotice("");
+    setReviewing(report);
+  }
+
   if (reviewing) return (
     <ReportQuestionReview
       report={reviewing}
       onBack={() => setReviewing(null)}
-      onAccepted={() => {
-        setAccepted(true);
+      onAccepted={(action) => {
+        setNotice(action === "deleted" ? "Đã xóa câu trùng khỏi đề và xử lý báo cáo." : "Đã cập nhật câu hỏi và xử lý báo cáo.");
         setReviewing((item) => item?.id === reviewing.id ? null : item);
         setRevision((n) => n + 1);
       }}
@@ -3714,7 +3721,7 @@ function Reports() {
       </div>
 
       <ErrorMessage error={error || issue} />
-      {accepted && <Notice>Đã cập nhật câu hỏi và xử lý báo cáo.</Notice>}
+      {notice && <Notice>{notice}</Notice>}
 
       {loading ? (
         <Loading />
@@ -3728,6 +3735,7 @@ function Reports() {
               };
               const questionLabel = r.details?.question_label || "Câu hỏi";
               const examName = r.exam_title || r.title || "";
+              const explanation = r.details?.suggested_explanation ?? r.message;
               const hasQuestion = r.question_id || (r.exam_id && (r.details?.client_id || r.details?.question_content));
 
               return (
@@ -3752,11 +3760,20 @@ function Reports() {
                     </div>
                   </div>
 
-                  {/* Question snippet if available */}
-                  {r.details?.question_content && (
-                    <div className="admin-report-question-snippet">
-                      <span className="snippet-title">Nội dung câu hỏi:</span>
-                      <p className="snippet-body">{r.details.question_content}</p>
+                  {r.details?.question_content && (hasQuestion ? (
+                    <button type="button" className="admin-report-question-snippet" onClick={() => openReview(r)}
+                      aria-label={`Sửa ${questionLabel} trong ${examName}`}>
+                      <span className="snippet-title">Nội dung câu hỏi</span>
+                      <span className="snippet-body">{r.details.question_content}</span>
+                    </button>
+                  ) : (
+                    <div className="admin-report-question-snippet">{r.details.question_content}</div>
+                  ))}
+
+                  {r.details?.error_detail && (
+                    <div className="admin-report-message">
+                      <span className="message-label">{r.reason === "duplicate_question" ? "Thông tin câu trùng" : "Nội dung bị sai"}</span>
+                      <p className="message-text">{r.details.error_detail}</p>
                     </div>
                   )}
 
@@ -3770,11 +3787,12 @@ function Reports() {
                     </div>
                   )}
 
-                  {/* User message / explanation */}
-                  <div className="admin-report-message">
-                    <span className="message-label">Giải thích chi tiết từ người học:</span>
-                    <p className="message-text">{r.message}</p>
-                  </div>
+                  {explanation && (
+                    <div className="admin-report-message">
+                      <span className="message-label">Lời giải người học đề xuất</span>
+                      <p className="message-text">{explanation}</p>
+                    </div>
+                  )}
 
                   {/* Actions bar */}
                   <div className="admin-report-actions">
@@ -3782,11 +3800,7 @@ function Reports() {
                       <button
                         type="button"
                         className="button small primary button-step-press"
-                        onClick={() => {
-                          setIssue(null);
-                          setAccepted(false);
-                          setReviewing(r);
-                        }}
+                        onClick={() => openReview(r)}
                       >
                         <Eye size={15} /> Mở câu hỏi
                       </button>

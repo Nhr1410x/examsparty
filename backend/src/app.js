@@ -30,6 +30,7 @@ const reportReasonLabels = {
   unclear_explanation: "Báo lỗi: Lời giải/giải thích chưa hợp lý",
   content_error: "Báo lỗi: Đề bài có sai sót/thiếu số liệu",
   display_error: "Báo lỗi: Lỗi công thức hoặc hiển thị hình ảnh",
+  duplicate_question: "Báo lỗi: Câu hỏi bị trùng",
   other: "Báo lỗi nội dung câu hỏi",
 };
 const defaultReportMessage = ({ suggested_answer, reason }) =>
@@ -482,7 +483,10 @@ export function createApp(db, config) {
         reason: z.string().max(100).default("other"),
         suggested_answer: z.string().max(2000).optional().default(""),
         message: z.string().trim().max(3000).optional().default(""),
-        details: z.record(z.string(), z.any()).optional().default({}),
+        details: z.looseObject({
+          error_detail: z.string().trim().max(3000).optional(),
+          wrong_option_ids: z.array(z.string().regex(/^[\w-]{1,80}$/)).max(20).optional(),
+        }).default({}),
       })
       .parse(payload || {});
 
@@ -2392,9 +2396,11 @@ export function createApp(db, config) {
         [id],
       )
     ).rows[0];
-    if (report.question_id) {
+    // An exam report must still refer to the same occurrence, even if the
+    // standalone bank question exists after that occurrence has been removed.
+    if (!report.exam_id && report.question_id) {
       const question = await bankQuestion(report.question_id);
-      if (question) return { question, canUseCurrentOrder: true };
+      if (question) return { question, inBank: true, canUseCurrentOrder: true };
     } else if (report.exam_id) {
       const exam = (
         await client.query(
@@ -2402,29 +2408,37 @@ export function createApp(db, config) {
           [report.exam_id],
         )
       ).rows[0];
+      const links = (
+        await client.query(
+          "SELECT question_id,position FROM exam_questions WHERE exam_id=$1",
+          [report.exam_id],
+        )
+      ).rows;
+      const directLink = links.find((link) => link.question_id === report.question_id);
       const { client_id, question_content } = report.details || {};
       const preview = typeof question_content === "string" ? question_content.trim() : "";
       const matches = (exam?.content.questions || [])
         .map((q, position) => ({ q, position }))
-        .filter(({ q }) => client_id
-          ? q.client_id === client_id
-          : preview && q.prompt.map((b) => b.value || "").join(" ").trim() === preview);
+        .filter(({ q, position }) => {
+          if (report.question_id && position !== directLink?.position) return false;
+          if (client_id) return q.client_id === client_id;
+          if (directLink) return true;
+          return preview && q.prompt.map((b) => b.value || "").join(" ").trim() === preview;
+        });
       if (matches.length === 1) {
         const { q, position } = matches[0];
-        const link = (
-          await client.query(
-            "SELECT question_id FROM exam_questions WHERE exam_id=$1 AND position=$2",
-            [exam.id, position],
-          )
-        ).rows[0];
-        const question = link && await bankQuestion(link.question_id);
+        const atPosition = links.filter((link) => link.position === position);
+        if (atPosition.length > 1)
+          throw httpError(409, "Vị trí này đang liên kết với nhiều câu hỏi.");
+        const question = atPosition[0] && await bankQuestion(atPosition[0].question_id);
         const context = {
+          exam, position,
           currentOrder: q.options?.map(({ id }) => id),
           canUseCurrentOrder: !exam.content.settings?.shuffle_options,
         };
         return question?.status === "published"
-          ? { question, ...context }
-          : { question: { id: exam.id, content: q, version: exam.version }, exam, position, ...context };
+          ? { question, inBank: true, ...context }
+          : { question: { id: exam.id, content: q, version: exam.version }, inBank: false, ...context };
       }
     }
     throw httpError(404, "Không xác định được câu hỏi từ báo cáo này.");
@@ -2435,36 +2449,79 @@ export function createApp(db, config) {
       return details.suggested_explanation;
     return message === defaultReportMessage(report) ? "" : message;
   }
-  const reportedQuestionTarget = z.strictObject({ id: uuid, version: z.number().int().positive() });
-  async function reportedQuestionForUpdate(client, report, target) {
+  const reportedQuestionTarget = z.strictObject({
+    id: uuid,
+    version: z.number().int().positive(),
+    exam_version: z.number().int().positive().optional(),
+  });
+  function reportTarget({ question, exam, inBank }) {
+    const target = { id: question.id, version: question.version };
+    if (inBank && exam) target.exam_version = exam.version;
+    return target;
+  }
+  async function reportedQuestionForUpdate(client, report, target, requireExamVersion = false) {
     const current = await readReportedQuestion(client, report);
-    if (current.question.id !== target.id || current.question.version !== target.version)
+    const expected = reportTarget(current);
+    if (expected.id !== target.id || expected.version !== target.version ||
+        ((requireExamVersion || target.exam_version !== undefined) && expected.exam_version !== target.exam_version))
       throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
     return current;
   }
-  async function saveReportedQuestion(client, report, { question, exam, position }, revised) {
-    if (exam) {
-      exam.content.questions[position] = revised;
-      const updated = await client.query(
-        "UPDATE exams SET content=$1,version=version+1,updated_at=$2 WHERE id=$3 AND version=$4 AND status <> 'deleted'",
-        [JSON.stringify(exam.content), new Date(), exam.id, question.version],
-      );
-      if (!updated.rowCount)
-        throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
+  async function rememberReportedQuestion(client, report, { exam, position }) {
+    // A legacy prompt may no longer match after an edit, or may match a remaining duplicate.
+    if (!exam || report.details?.client_id) return;
+    report.details = { ...report.details, client_id: exam.content.questions[position].client_id };
+    await client.query("UPDATE reports SET details=$1 WHERE id=$2", [JSON.stringify(report.details), report.id]);
+  }
+  async function saveReportedExam(client, exam, questions) {
+    const content = { ...exam.content, questions };
+    // Generated personal exams carry their own settings and owner metadata.
+    if (exam.status !== "personal") examSchema.parse(content);
+    const updated = await client.query(
+      "UPDATE exams SET content=$1,version=version+1,updated_at=$2 WHERE id=$3 AND version=$4 AND status <> 'deleted'",
+      [JSON.stringify(content), new Date(), exam.id, exam.version],
+    );
+    if (!updated.rowCount)
+      throw httpError(409, "Đề thi đã thay đổi. Vui lòng mở lại báo cáo.");
+  }
+  function hasOtherScoredQuestion({ exam, position }) {
+    return exam.content.questions.some((q, i) => i !== position && q.points > 0);
+  }
+  async function saveReportedQuestion(client, report, current, revised) {
+    const { question, inBank, exam, position } = current;
+    if (exam && !revised.points && !hasOtherScoredQuestion(current))
+      throw httpError(400, "Tổng điểm phải lớn hơn 0.");
+    await rememberReportedQuestion(client, report, current);
+    if (!inBank) {
+      await saveReportedExam(client, exam, exam.content.questions.with(position, revised));
     } else {
       await updateQuestion(client, question.id, revised, question.status, question.version);
-      if (report.exam_id && !report.question_id) {
-        const current = await readReportedQuestion(client, report);
-        if (current.question.id !== question.id)
+      if (exam) {
+        const refreshed = await readReportedQuestion(client, report);
+        if (refreshed.question.id !== question.id || refreshed.exam?.version !== exam.version + 1)
           throw httpError(409, "Câu hỏi đã thay đổi. Vui lòng mở lại báo cáo.");
+        return reportTarget(refreshed);
       }
     }
+    return { id: question.id, version: question.version + 1 };
+  }
+  function deleteHint(current) {
+    const { exam } = current;
+    if (!exam) return "Không xác định được câu hỏi trong đề thi để xóa.";
+    if (exam.content.questions.length === 1)
+      return "Đề thi phải còn ít nhất một câu hỏi.";
+    if (!hasOtherScoredQuestion(current))
+      return "Tổng điểm của các câu còn lại phải lớn hơn 0.";
   }
   app.get("/api/admin/reports/:id/question", async (req, res) => {
     const report = await readReport(db, uuid.parse(req.params.id));
-    const { question, currentOrder, canUseCurrentOrder } = await readReportedQuestion(db, report);
+    const current = await readReportedQuestion(db, report);
+    const { question, currentOrder, canUseCurrentOrder } = current;
+    const hint = deleteHint(current);
     res.json({
-      target: { id: question.id, version: question.version },
+      target: reportTarget(current),
+      can_delete: !hint,
+      delete_hint: hint,
       question: question.content,
       suggested_answer: report.suggested_answer,
       suggested_explanation: reportExplanation(report),
@@ -2476,24 +2533,29 @@ export function createApp(db, config) {
   });
   app.put("/api/admin/reports/:id/question", async (req, res) => {
     const id = uuid.parse(req.params.id);
-    const { target, changes } = z.strictObject({
+    const { target, changes, question } = z.strictObject({
       target: reportedQuestionTarget,
+      question: z.record(z.string(), z.unknown()).optional(),
       changes: z.strictObject({
         answer: z.unknown().optional(),
         options: z.array(z.unknown()).optional(),
         statements: z.array(z.unknown()).optional(),
         explanation: z.array(z.unknown()).optional(),
         rubric: z.string().optional(),
-      }),
-    }).parse(req.body);
+      }).optional(),
+    }).refine((body) => Boolean(body.question) !== Boolean(body.changes),
+      "Cần gửi câu hỏi đầy đủ hoặc phần chỉnh sửa.").parse(req.body);
     const result = await transaction(db, async (client) => {
       const report = await readReport(client, id, true);
-      const current = await reportedQuestionForUpdate(client, report, target);
-      const revised = questionSchema.parse({ ...current.question.content, ...changes });
+      const current = await reportedQuestionForUpdate(client, report, target, Boolean(question));
+      const original = current.question.content;
+      const revised = questionSchema.parse(question
+        ? { ...question, client_id: original.client_id }
+        : { ...original, ...changes });
       const content = { questions: [revised] };
       await checkAssets(content, req, client);
-      await saveReportedQuestion(client, report, current, revised);
-      if (current.exam?.status === "published") await publishAssets(content, client);
+      const updated = await saveReportedQuestion(client, report, current, revised);
+      if (!current.inBank && current.exam.status === "published") await publishAssets(content, client);
       if (current.exam?.status === "personal" && current.exam.owner_id) {
         for (const assetId of assetIds(content))
           await client.query(
@@ -2501,10 +2563,32 @@ export function createApp(db, config) {
             [assetId, current.exam.owner_id],
           );
       }
-      await audit(client, req, "update", "report", id, `Sửa đáp án hoặc lời giải của câu hỏi ${revised.client_id}`);
-      return { question: revised, target: { ...target, version: target.version + 1 } };
+      await audit(client, req, "update", "report", id, `Sửa câu hỏi ${revised.client_id}`);
+      return { question: revised, target: updated };
     });
     res.json(result);
+  });
+  app.delete("/api/admin/reports/:id/question", async (req, res) => {
+    const id = uuid.parse(req.params.id);
+    const { target } = z.strictObject({ target: reportedQuestionTarget }).parse(req.body);
+    await transaction(db, async (client) => {
+      const report = await readReport(client, id, true);
+      const current = await reportedQuestionForUpdate(client, report, target, true);
+      const hint = deleteHint(current);
+      if (hint) throw httpError(409, hint);
+      const { exam, position } = current;
+      const questions = exam.content.questions;
+      await saveReportedExam(client, exam, questions.toSpliced(position, 1));
+      await client.query("DELETE FROM exam_questions WHERE exam_id=$1 AND position=$2", [exam.id, position]);
+      await client.query(
+        "UPDATE exam_questions SET position = position - 1 WHERE exam_id=$1 AND position>$2",
+        [exam.id, position],
+      );
+      await rememberReportedQuestion(client, report, current);
+      await client.query("UPDATE reports SET status='resolved' WHERE id=$1", [id]);
+      await audit(client, req, "delete", "report", id, `Xóa câu hỏi ${questions[position].client_id} khỏi đề ${exam.id}`);
+    });
+    res.json({ ok: true, status: "resolved" });
   });
   app.post("/api/admin/reports/:id/accept", async (req, res) => {
     const id = uuid.parse(req.params.id);

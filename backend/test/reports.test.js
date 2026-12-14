@@ -6,8 +6,9 @@ import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
 import { sampleExam, seed } from "../src/seed.js";
 
-test("reports: per-question reporting, suggested answers, reason options, and admin resolution", async () => {
+async function setup(t) {
   const db = createMemoryDatabase();
+  t.after(() => db.end());
   await migrate(db);
   const config = {
     production: false,
@@ -25,14 +26,27 @@ test("reports: per-question reporting, suggested answers, reason options, and ad
     agent.post(url).set("Origin", config.frontendOrigin);
   const put = (agent, url) =>
     agent.put(url).set("Origin", config.frontendOrigin);
+  const del = (agent, url) =>
+    agent.delete(url).set("Origin", config.frontendOrigin);
 
-  // 1. Admin logs in
   const loginRes = await post(adminAgent, "/api/auth/login").send({
     email: config.adminEmail,
     password: config.adminPassword,
   });
   assert.equal(loginRes.status, 200);
+  const exam = async (id) =>
+    (await db.query("SELECT content FROM exams WHERE id=$1", [id])).rows[0].content;
+  const links = async (examId) =>
+    (await db.query("SELECT question_id,position FROM exam_questions WHERE exam_id=$1 ORDER BY position", [examId])).rows;
+  const report = async (data) => {
+    const { body } = await post(guestAgent, "/api/reports").send(data).expect(201);
+    return `/api/admin/reports/${body.id}/question`;
+  };
+  return { db, app, adminAgent, guestAgent, post, put, del, exam, links, report };
+}
 
+test("reports: per-question reporting, suggested answers, reason options, and admin resolution", async (t) => {
+  const { db, adminAgent, guestAgent, post, put } = await setup(t);
   // Get a seeded exam and question to report
   const examsRes = await guestAgent.get("/api/exams");
   assert.equal(examsRes.status, 200);
@@ -228,4 +242,143 @@ test("reports: per-question reporting, suggested answers, reason options, and ad
   assert.deepEqual(revisedExam.questions[position].options, options);
   assert.deepEqual(bankDraft.options, question.options);
   assert.equal(bankDraft.prompt[0].value, "Câu hỏi bản nháp");
+});
+
+test("full edits preserve the bank row, linked exam IDs, legacy reports and existing attempts", async (t) => {
+  const { db, adminAgent: admin, guestAgent: guest, post, put, exam, links, report } = await setup(t);
+  const [source, other] = (await guest.get("/api/exams")).body.items;
+  const [{ question_id }] = await links(source.id);
+  const original = (await exam(source.id)).questions[0];
+  await post(admin, `/api/admin/exams/${other.id}/questions`).send({ question_id }).expect(201);
+  const linked = (await exam(other.id)).questions.at(-1);
+  const before = await links(other.id);
+  const rows = async () => (await db.query("SELECT id FROM questions ORDER BY id")).rows;
+  const bankIds = await rows();
+  const { body: attempt } = await post(guest, "/api/attempts").send({ exam_id: other.id, mode: "practice" }).expect(201);
+  const path = await report({
+    exam_id: other.id,
+    question_content: original.prompt.map((b) => b.value || "").join(" ").trim(),
+    reason: "content_error",
+    details: { error_detail: "Thiếu dữ kiện ở đề bài." },
+  });
+  const { body: review } = await admin.get(path).expect(200);
+  assert.equal(review.target.id, question_id);
+  assert.equal(review.suggested_explanation, "");
+  const question = {
+    client_id: "must_not_replace_original",
+    type: "essay",
+    prompt: [{ type: "text", value: "Hãy giải thích kết quả." }],
+    explanation: [{ type: "math", value: "x=1" }],
+    rubric: "Lập luận đầy đủ.",
+    points: 4,
+    tags: ["Lập luận"],
+    difficulty: "hard",
+  };
+  const { target } = review;
+  await put(guest, path).send({ target, question }).expect(401);
+  await put(admin, path).send({ target, question, changes: {} }).expect(400);
+  await put(admin, path).send({ target, question: { ...question, points: -1 } }).expect(400);
+  await put(admin, path).send({
+    target,
+    question: { ...question, prompt: [{ type: "image", asset_id: question_id, alt: "Thiếu ảnh" }] },
+  }).expect(400);
+  const { body: saved } = await put(admin, path).send({ target, question }).expect(200);
+  await put(admin, path).send({ target, question }).expect(409);
+  const expected = { ...question, client_id: original.client_id };
+  assert.deepEqual(saved.question, expected);
+  assert.deepEqual(saved.target, (await admin.get(path).expect(200)).body.target);
+  assert.deepEqual((await exam(source.id)).questions[0], expected);
+  assert.deepEqual((await exam(other.id)).questions.at(-1), { ...question, client_id: linked.client_id });
+  assert.deepEqual(await links(other.id), before);
+  assert.deepEqual(await rows(), bankIds);
+  assert.deepEqual((await guest.get(`/api/attempts/${attempt.id}`)).body.snapshot, attempt.snapshot);
+});
+
+test("duplicate reports remove exactly one exam occurrence and shift only later links", async (t) => {
+  const { db, adminAgent: admin, guestAgent: guest, post, put, del, exam, links, report } = await setup(t);
+  const [first, , last] = sampleExam.questions;
+  const duplicate = { ...first, client_id: "duplicate" };
+  const { body: { id } } = await post(admin, "/api/admin/exams").send({
+    content: { ...sampleExam, questions: [first, duplicate, last] },
+    status: "published",
+  }).expect(201);
+  const [start, { question_id }, end] = await links(id);
+  const other = (await guest.get("/api/exams")).body.items.find((item) => item.id !== id);
+  await post(admin, `/api/admin/exams/${other.id}/questions`).send({ question_id }).expect(201);
+  const shared = await exam(other.id);
+  const { body: attempt } = await post(guest, "/api/attempts").send({ exam_id: id, mode: "practice" }).expect(201);
+  const details = { client_id: duplicate.client_id, error_detail: "Trùng với câu đầu.", wrong_option_ids: ["a", "b"] };
+  const payload = { exam_id: id, question_id, reason: "duplicate_question", details };
+  for (const invalid of [{ error_detail: "x".repeat(3001) }, { wrong_option_ids: [1] }])
+    await post(guest, "/api/reports").send({ ...payload, details: invalid }).expect(400);
+  const path = await report(payload);
+  const item = (await admin.get("/api/admin/reports")).body.items[0];
+  assert.equal(item.reason, "duplicate_question");
+  assert.equal(item.details.error_detail, details.error_detail);
+  assert.deepEqual(item.details.wrong_option_ids, details.wrong_option_ids);
+  assert.equal(item.details.suggested_explanation, "");
+  const { body: { target, can_delete } } = await admin.get(path).expect(200);
+  assert.equal(can_delete, true);
+  await post(admin, `/api/admin/reports/${item.id}/accept`).send({ target }).expect(400);
+  await del(guest, path).send({ target }).expect(401);
+  await del(admin, path).send({ target: { id: target.id, version: target.version } }).expect(409);
+  const ambiguous = await report({ exam_id: id, question_content: first.prompt[0].value });
+  await admin.get(ambiguous).expect(404);
+  await del(admin, ambiguous).send({ target }).expect(404);
+  const mismatched = await report({ ...payload, details: { client_id: first.client_id } });
+  await admin.get(mismatched).expect(404);
+  await del(admin, mismatched).send({ target }).expect(404);
+  const standalone = await report({ question_id });
+  const bank = (await admin.get(standalone).expect(200)).body;
+  assert.equal(bank.can_delete, false);
+  await del(admin, standalone).send({ target: bank.target }).expect(409);
+
+  // Editing another question changes only the exam version of the duplicate target.
+  const lastPath = await report({ exam_id: id, details: { client_id: last.client_id } });
+  const { body: review } = await admin.get(lastPath).expect(200);
+  const revised = { ...last, points: 5 };
+  await put(admin, lastPath).send({ target: review.target, question: revised }).expect(200);
+  await del(admin, path).send({ target }).expect(409);
+  const refreshed = (await admin.get(path)).body.target;
+  assert.equal(refreshed.version, target.version);
+  assert.equal(refreshed.exam_version, target.exam_version + 1);
+  const { body: deleted } = await del(admin, path).send({ target: refreshed }).expect(200);
+  assert.equal(deleted.status, "resolved");
+  await admin.get(path).expect(404);
+  await del(admin, path).send({ target: refreshed }).expect(404);
+  await put(admin, path).send({ target: bank.target, changes: { explanation: [] } }).expect(404);
+  assert.deepEqual((await admin.get(standalone).expect(200)).body.question, duplicate);
+  assert.deepEqual((await exam(id)).questions, [first, revised]);
+  assert.deepEqual(await links(id), [start, { ...end, position: 1 }]);
+  assert.deepEqual(await exam(other.id), shared);
+  assert.deepEqual((await db.query("SELECT content FROM questions WHERE id=$1", [question_id])).rows[0].content, duplicate);
+  assert.equal((await db.query("SELECT status FROM reports WHERE id=$1", [item.id])).rows[0].status, "resolved");
+  assert.equal((await db.query("SELECT action FROM audit_logs WHERE target_id=$1", [item.id])).rows[0].action, "delete");
+  assert.deepEqual((await guest.get(`/api/attempts/${attempt.id}`)).body.snapshot, attempt.snapshot);
+  assert.equal((await admin.get(lastPath)).body.target.id, end.question_id);
+});
+
+test("personal exam edits grant image access to its owner and never remove the final question", async (t) => {
+  const { app, adminAgent: admin, guestAgent: guest, post, put, del, exam, report } = await setup(t);
+  const { body: { id } } = await post(guest, "/api/personal-exams/generate").send({
+    subject: sampleExam.subject, question_count: 2,
+  }).expect(201);
+  const [first, second] = (await exam(id)).questions;
+  const path = await report({ exam_id: id, details: { client_id: first.client_id } });
+  const { body: review } = await admin.get(path).expect(200);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
+  const { body: image } = await post(admin, "/api/uploads").attach("image", png, "example.png").expect(201);
+  const question = { ...first, prompt: [{ type: "image", asset_id: image.asset_id, alt: "Hình minh họa" }] };
+  const { body: saved } = await put(admin, path).send({ target: review.target, question }).expect(200);
+  assert.deepEqual((await exam(id)).questions, [question, second]);
+  await guest.get(image.url).expect(200);
+  await request(app).get(image.url).expect(404);
+  await del(admin, path).send({ target: review.target }).expect(409);
+  await del(admin, path).send({ target: saved.target }).expect(200);
+  const last = await report({ exam_id: id, details: { client_id: second.client_id } });
+  const { body: final } = await admin.get(last).expect(200);
+  assert.equal(final.can_delete, false);
+  await put(admin, last).send({ target: final.target, question: { ...second, points: 0 } }).expect(400);
+  await del(admin, last).send({ target: final.target }).expect(409);
+  assert.deepEqual((await exam(id)).questions, [second]);
 });
