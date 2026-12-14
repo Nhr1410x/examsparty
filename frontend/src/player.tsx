@@ -545,7 +545,7 @@ function PlayerSession({ initial }: { initial: Attempt }) {
             role="alertdialog"
             aria-modal="true"
             onClick={(e) => e.stopPropagation()}
-            style={{ maxWidth: 440, padding: 24, borderRadius: 16 }}
+            style={{ maxWidth: 440, padding: 24 }}
           >
             <h3 style={{ margin: "0 0 8px" }}>Bạn muốn kết thúc bài?</h3>
             <p className="muted small" style={{ margin: "0 0 16px", lineHeight: 1.5 }}>

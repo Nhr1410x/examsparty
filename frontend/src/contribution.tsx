@@ -654,7 +654,7 @@ export function ExamEditor({
               marginTop: 20,
               background: "var(--surface)",
               border: "1px solid var(--border)",
-              borderRadius: "var(--radius, 12px)",
+              borderRadius: "var(--radius-md)",
             }}
           >
             <div className="row wrap between center" style={{ gap: 12 }}>

@@ -1420,7 +1420,7 @@ function ManageQuestions() {
                   justifyContent: "space-between",
                   padding: "10px 16px",
                   background: "var(--subtle)",
-                  borderRadius: 12,
+                  borderRadius: "var(--radius-md)",
                   border: "1px solid var(--line)",
                   marginBottom: 14,
                   fontSize: 13.5,
@@ -1975,7 +1975,7 @@ function ManageDocumentSubjects({
                         style={{
                           width: 32,
                           height: 32,
-                          borderRadius: 8,
+                          borderRadius: "var(--radius-sm)",
                           display: "flex",
                           alignItems: "center",
                           justifyContent: "center",
