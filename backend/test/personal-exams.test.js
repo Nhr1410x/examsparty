@@ -4,7 +4,104 @@ import request from "supertest";
 import { createMemoryDatabase } from "../dev/memory-db.js";
 import { createApp } from "../src/app.js";
 import { migrate } from "../src/db.js";
-import { seed } from "../src/seed.js";
+import { seed, sampleExam } from "../src/seed.js";
+import { randomUUID } from "node:crypto";
+
+test("personal pool counts every published occurrence and can skip reordered duplicates", async () => {
+  const db = createMemoryDatabase();
+  await migrate(db);
+  const frontendOrigin = "http://localhost:5173";
+  const client = request.agent(
+    createApp(db, { frontendOrigin, production: false }),
+  );
+  const first = sampleExam.questions[0];
+  const reordered = {
+    ...first,
+    client_id: "copy",
+    options: first.options.toReversed(),
+  };
+  const different = structuredClone(first);
+  different.client_id = "variant";
+  different.options[1].content[0].value = "Số 4 là số nguyên tố.";
+  const subject = sampleExam.subject;
+  for (const [status, questions] of [
+    ["published", [first]],
+    ["published", [reordered, different]],
+    ["draft", [sampleExam.questions[1]]],
+    ["archived", [sampleExam.questions[2]]],
+  ]) {
+    await db.query(
+      "INSERT INTO exams (id,title,subject,grade,description,content,status) VALUES ($1,$2,$3,$4,$5,$6,$7)",
+      [
+        randomUUID(),
+        sampleExam.title,
+        subject,
+        "10",
+        "",
+        JSON.stringify({ ...sampleExam, questions }),
+        status,
+      ],
+    );
+  }
+  const catalog = await client.get("/api/catalog").expect(200);
+  const summary = await client.get("/api/personal-exams/subjects").expect(200);
+  assert.equal(summary.body[0].exam_count, catalog.body.exams);
+  assert.equal(summary.body[0].total_questions, catalog.body.questions);
+  assert.equal(summary.body[0].total_questions, 3);
+  assert.equal(summary.body[0].available_questions, 2);
+  const single = summary.body[0].sources.find(
+    (s) => s.question_keys.length === 1,
+  );
+  const pair = summary.body[0].sources.find(
+    (s) => s.question_keys.length === 2,
+  );
+  assert.equal(single.question_keys[0], pair.question_keys[0]);
+  assert.notEqual(pair.question_keys[0], pair.question_keys[1]);
+  const restricted = await client
+    .post("/api/personal-exams/generate")
+    .set("Origin", frontendOrigin)
+    .send({ subject, question_count: 3, exam_ids: [single.id] })
+    .expect(201);
+  assert.equal(restricted.body.question_count, 1);
+  for (const exam_ids of [
+    [],
+    [restricted.body.id],
+    [single.id, randomUUID()],
+  ]) {
+    await client
+      .post("/api/personal-exams/generate")
+      .set("Origin", frontendOrigin)
+      .send({ subject, exam_ids })
+      .expect(400);
+  }
+  for (const [options, count] of [
+    [{}, 2],
+    [{ deduplicate: true }, 2],
+    [{ deduplicate: false }, 3],
+  ]) {
+    const generated = await client
+      .post("/api/personal-exams/generate")
+      .set("Origin", frontendOrigin)
+      .send({ subject, question_count: 3, ...options })
+      .expect(201);
+    const { body } = await client
+      .get(`/api/exams/${generated.body.id}`)
+      .expect(200);
+    const { questions } = body.content;
+    assert.equal(questions.length, count);
+    assert.equal(new Set(questions.map((q) => q.client_id)).size, count);
+    assert.ok(
+      questions.some((q) =>
+        q.options.some(
+          (o) => o.content[0].value === different.options[1].content[0].value,
+        ),
+      ),
+    );
+    assert.ok(questions.every((q) => !q.answer && !q.explanation));
+  }
+  const after = await client.get("/api/personal-exams/subjects").expect(200);
+  assert.deepEqual(after.body, summary.body);
+});
 
 test("personal exams: generation, privacy, taking attempt, and deletion", async () => {
   const db = createMemoryDatabase();

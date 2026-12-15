@@ -1,4 +1,5 @@
 import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -21,6 +22,7 @@ import {
 } from "lucide-react";
 import { api, ApiError, download } from "./api";
 import { startAttempt } from "./attempt";
+import { PdfExport } from "./pdf-export";
 import {
   Block,
   ExamCard,
@@ -145,6 +147,13 @@ function highlightCode(code: string): React.ReactNode[] {
   return nodes;
 }
 
+export const CodeHighlightContext = createContext(highlightCode);
+
+function HighlightedCode({ code }: { code: string }) {
+  const highlight = useContext(CodeHighlightContext);
+  return <>{highlight(code)}</>;
+}
+
 export function CodeBlock({ language, code }: { language?: string; code: string }) {
   const [copied, setCopied] = useState(false);
   const handleCopy = () => {
@@ -168,7 +177,7 @@ export function CodeBlock({ language, code }: { language?: string; code: string 
         </button>
       </div>
       <pre>
-        <code>{highlightCode(code)}</code>
+        <code><HighlightedCode code={code} /></code>
       </pre>
     </div>
   );
@@ -301,7 +310,7 @@ export function parseInlineTokens(text: unknown): React.ReactNode[] {
     } else if (inlineCode !== undefined) {
       nodes.push(
         <code key={key++} className="inline-code-token">
-          {highlightCode(inlineCode)}
+          <HighlightedCode code={inlineCode} />
         </code>,
       );
     } else if (bold1 !== undefined || bold2 !== undefined) {
@@ -477,7 +486,7 @@ export function parseMathAndCode(text: unknown): React.ReactNode[] {
     } else if (inlineCode !== undefined) {
       nodes.push(
         <code key={key++} className="inline-code-token">
-          {highlightCode(inlineCode)}
+          <HighlightedCode code={inlineCode} />
         </code>,
       );
     }
@@ -583,7 +592,7 @@ export function AnswerDisplay({ value }: { value: string }) {
   if (isLikelyCode(trimmed)) {
     return (
       <code className="inline-code-token">
-        {highlightCode(cleanCode(trimmed))}
+        <HighlightedCode code={cleanCode(trimmed)} />
       </code>
     );
   }
@@ -2149,7 +2158,9 @@ export function GeneratePersonalExamModal({
   const navigate = useNavigate();
   const [subjects, setSubjects] = useState<PersonalExamSubject[]>([]);
   const [selectedSubject, setSelectedSubject] = useState(initialSubject || "");
-  const [questionCount, setQuestionCount] = useState(10);
+  const [questionCount, setQuestionCount] = useState<number | "all">(10);
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [deduplicate, setDeduplicate] = useState(true);
   const [timeLimit, setTimeLimit] = useState(20);
   const [mode, setMode] = useState<"practice" | "exam">("practice");
   const [customTitle, setCustomTitle] = useState("");
@@ -2159,10 +2170,14 @@ export function GeneratePersonalExamModal({
 
   useEffect(() => {
     if (!open) return;
+    let active = true;
     setError(null);
+    setSubjects([]);
+    setExcluded([]);
     setLoadingSubjects(true);
     api<PersonalExamSubject[]>("/personal-exams/subjects")
       .then((data) => {
+        if (!active) return;
         setSubjects(data);
         if (data.length > 0) {
           const defaultSub =
@@ -2172,35 +2187,52 @@ export function GeneratePersonalExamModal({
           setSelectedSubject(defaultSub);
         }
       })
-      .catch((err) => setError(err))
-      .finally(() => setLoadingSubjects(false));
+      .catch((err) => { if (active) setError(err); })
+      .finally(() => { if (active) setLoadingSubjects(false); });
+    return () => { active = false; };
   }, [open, initialSubject]);
 
   if (!open) return null;
 
   const currentSubjectObj = subjects.find((s) => s.subject === selectedSubject);
-  const maxAvailable = currentSubjectObj?.available_questions || 10;
+  const sources = currentSubjectObj?.sources ?? [];
+  const selected = sources.filter((source) => !excluded.includes(source.id));
+  const keys = selected.flatMap((source) => source.question_keys);
+  const unique = sources.length ? new Set(keys).size : currentSubjectObj?.available_questions ?? 0;
+  const total = sources.length ? keys.length : currentSubjectObj?.total_questions ?? unique;
+  const poolSize = deduplicate ? unique : total;
+  const maxAvailable = Math.min(500, poolSize);
+  const count = questionCount === "all" ? maxAvailable : Math.min(questionCount, maxAvailable);
+  const disabled = busy || loadingSubjects || !count;
+
+  function generate() {
+    return api<ExamCard>("/personal-exams/generate", "POST", {
+      subject: selectedSubject,
+      exam_ids: sources.length ? selected.map((source) => source.id) : undefined,
+      question_count: count,
+      deduplicate,
+      time_limit_minutes: timeLimit,
+      title: customTitle.trim() || undefined,
+    });
+  }
+
+  function saved(exam: ExamCard) {
+    onCreated?.(exam);
+    onClose();
+  }
 
   async function handleGenerate(startNow: boolean) {
-    if (!selectedSubject) return;
+    if (disabled) return;
     setError(null);
     setBusy(true);
     try {
-      const generated = api<ExamCard>("/personal-exams/generate", "POST", {
-        subject: selectedSubject,
-        question_count: Math.min(questionCount, maxAvailable),
-        time_limit_minutes: timeLimit,
-        title: customTitle.trim() || undefined,
-      });
-
+      const generated = generate();
       if (startNow) {
         const attempt = await startAttempt(generated.then((exam) => exam.id), mode);
         onClose();
         navigate(`/attempts/${attempt.id}`);
       } else {
-        const exam = await generated;
-        if (onCreated) onCreated(exam);
-        onClose();
+        saved(await generated);
       }
     } catch (err) {
       setError(err);
@@ -2209,7 +2241,7 @@ export function GeneratePersonalExamModal({
     }
   }
 
-  return (
+  return createPortal(
     <div className="modal-backdrop" onClick={onClose}>
       <div
         className="modal-dialog generate-exam-dialog panel"
@@ -2263,17 +2295,16 @@ export function GeneratePersonalExamModal({
                       key={s.subject}
                       type="button"
                       className={`subject-select-btn ${isSelected ? "selected" : ""}`}
+                      aria-pressed={isSelected}
                       onClick={() => {
+                        if (!isSelected) setExcluded([]);
                         setSelectedSubject(s.subject);
-                        if (questionCount > s.available_questions) {
-                          setQuestionCount(s.available_questions);
-                        }
                       }}
                     >
                       <span className={`subject-dot-indicator tone-${tone}`} />
                       <span className="subject-btn-name">{s.subject}</span>
                       <span className="subject-q-count">
-                        {s.available_questions} câu có sẵn
+                        {s.exam_count && `${s.exam_count} đề · `}{s.total_questions ?? s.available_questions} câu
                       </span>
                     </button>
                   );
@@ -2283,6 +2314,28 @@ export function GeneratePersonalExamModal({
               <p className="small muted">
                 Chưa có môn học nào có câu hỏi trong kho đề.
               </p>
+            )}
+            {sources.length > 1 && (
+              <details className="personal-sources" key={selectedSubject}>
+                <summary>Đề nguồn · {selected.length}/{sources.length} đề · {total} câu</summary>
+                <button type="button" className="text-button small"
+                  onClick={() => setExcluded(excluded.length ? [] : sources.map(s => s.id))}>
+                  {excluded.length ? "Chọn tất cả" : "Bỏ chọn tất cả"}
+                </button>
+                {sources.map(source => (
+                  <label key={source.id}>
+                    <input type="checkbox" checked={!excluded.includes(source.id)}
+                      onChange={e => setExcluded(e.target.checked
+                        ? excluded.filter(id => id !== source.id)
+                        : [...excluded, source.id])} />
+                    <span>{source.title}</span>
+                    <span className="small muted">{source.question_keys.length} câu</span>
+                  </label>
+                ))}
+              </details>
+            )}
+            {!!sources.length && !selected.length && (
+              <span className="small muted">Chọn ít nhất một đề nguồn để tiếp tục.</span>
             )}
           </div>
 
@@ -2295,13 +2348,22 @@ export function GeneratePersonalExamModal({
               <label className="field-label" style={{ margin: 0 }}>
                 <strong>2. Số lượng câu hỏi:</strong>{" "}
                 <span className="green-text font-bold">
-                  {Math.min(questionCount, maxAvailable)} câu
+                  {count} câu
                 </span>
               </label>
-              <span className="small muted">
-                (Kho đề hiện có {maxAvailable} câu môn này)
-              </span>
             </div>
+            {total > unique && (
+              <label className="personal-dedup">
+                <input type="checkbox" checked={deduplicate} onChange={(event) => setDeduplicate(event.target.checked)} />
+                <span>
+                  <strong>Bỏ câu trùng</strong>
+                  <span className="small muted">
+                    {unique} câu khác nhau trong {total} câu. Các câu chỉ đảo thứ tự phương án được tính một lần.
+                  </span>
+                </span>
+              </label>
+            )}
+            {poolSize > 500 && <span className="small muted">Mỗi đề tự luyện có tối đa 500 câu.</span>}
 
             {/* Các mức gợi ý nhanh */}
             <div className="row wrap" style={{ gap: 8, alignItems: "center" }}>
@@ -2311,7 +2373,7 @@ export function GeneratePersonalExamModal({
                   <button
                     key={num}
                     type="button"
-                    className={`chip-btn ${questionCount === num ? "active" : ""}`}
+                    className={`chip-btn ${count === num ? "active" : ""}`}
                     disabled={maxAvailable < num}
                     onClick={() => setQuestionCount(Math.min(num, maxAvailable))}
                   >
@@ -2320,10 +2382,11 @@ export function GeneratePersonalExamModal({
                 ))}
               <button
                 type="button"
-                className={`chip-btn ${questionCount === maxAvailable ? "active" : ""}`}
-                onClick={() => setQuestionCount(maxAvailable)}
+                className={`chip-btn ${count === maxAvailable ? "active" : ""}`}
+                disabled={!maxAvailable}
+                onClick={() => setQuestionCount("all")}
               >
-                Tất cả ({maxAvailable} câu)
+                {poolSize > 500 ? "Tối đa" : "Tất cả"} ({maxAvailable} câu)
               </button>
             </div>
 
@@ -2335,7 +2398,8 @@ export function GeneratePersonalExamModal({
                   type="number"
                   min={1}
                   max={maxAvailable}
-                  value={questionCount}
+                  value={count || ""}
+                  disabled={!maxAvailable}
                   onChange={(e) => {
                     const val = parseInt(e.target.value, 10);
                     if (isNaN(val)) {
@@ -2421,44 +2485,43 @@ export function GeneratePersonalExamModal({
               <input
                 value={customTitle}
                 onChange={(e) => setCustomTitle(e.target.value)}
-                placeholder={`Đề tự luyện ${selectedSubject || "môn học"} (${Math.min(questionCount, maxAvailable)} câu - ${timeLimit} phút)`}
+                placeholder={`Đề tự luyện ${selectedSubject || "môn học"} (${count} câu - ${timeLimit} phút)`}
                 maxLength={150}
               />
             </label>
           </div>
         </div>
 
-        <div className="modal-dialog-footer">
+        <div className="modal-dialog-footer personal-exam-footer">
+          <PdfExport
+            disabled={disabled}
+            personal={{
+              title: customTitle.trim() || `Đề tự luyện ${selectedSubject}`,
+              question_count: count,
+              create: generate,
+              onCreated: saved,
+            }}
+          />
           <button
             type="button"
             className="button secondary"
-            disabled={busy}
-            onClick={onClose}
+            disabled={disabled}
+            onClick={() => void handleGenerate(false)}
           >
-            Hủy
+            Lưu vào kho cá nhân
           </button>
-          <div className="row wrap" style={{ gap: 10 }}>
-            <button
-              type="button"
-              className="button secondary"
-              disabled={busy || !selectedSubject}
-              onClick={() => void handleGenerate(false)}
-              title="Tạo đề và lưu vào Kho cá nhân để làm sau"
-            >
-              Lưu vào kho cá nhân
-            </button>
-            <button
-              type="button"
-              className="button"
-              disabled={busy || !selectedSubject}
-              onClick={() => void handleGenerate(true)}
-            >
-              <Sparkles size={16} />
-              {busy ? "Đang tạo đề…" : "Tạo & Làm bài ngay →"}
-            </button>
-          </div>
+          <button
+            type="button"
+            className="button"
+            disabled={disabled}
+            onClick={() => void handleGenerate(true)}
+          >
+            <Sparkles size={16} />
+            {busy ? "Đang tạo đề…" : "Tạo & Làm bài ngay →"}
+          </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

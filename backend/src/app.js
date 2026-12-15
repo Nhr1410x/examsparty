@@ -12,7 +12,9 @@ import {
   examSchema,
   questionSchema,
   makeSnapshot,
+  personalQuestionKey,
   publicQuestion,
+  shuffle,
   gradeQuestion,
   gradeAttempt,
   validResponse,
@@ -605,27 +607,39 @@ export function createApp(db, config) {
   app.get("/api/personal-exams/subjects", async (req, res) => {
     const rows = (
       await db.query(
-        "SELECT subject, grade, content->'questions' as questions FROM exams WHERE status='published'",
+        "SELECT id, title, subject, grade, content->'questions' as questions FROM exams WHERE status='published' ORDER BY created_at DESC, id",
       )
     ).rows;
     const subjectsMap = new Map();
     for (const r of rows) {
       const existing = subjectsMap.get(r.subject) || {
         subject: r.subject,
-        questions: new Set(),
+        questions: new Map(),
         grades: new Set(),
+        total: 0,
+        sources: [],
       };
       if (r.grade) existing.grades.add(r.grade);
       if (Array.isArray(r.questions)) {
-        for (const q of r.questions) {
-          existing.questions.add(JSON.stringify(q.prompt));
-        }
+        existing.total += r.questions.length;
+        // Response-local numbers let the UI count overlaps for any subset
+        // without downloading question content or requesting every combination.
+        const question_keys = r.questions.map((q) => {
+          const key = personalQuestionKey(q);
+          if (!existing.questions.has(key))
+            existing.questions.set(key, existing.questions.size);
+          return existing.questions.get(key);
+        });
+        existing.sources.push({ id: r.id, title: r.title, question_keys });
       }
       subjectsMap.set(r.subject, existing);
     }
     const result = Array.from(subjectsMap.values())
       .map((s) => ({
         subject: s.subject,
+        exam_count: s.sources.length,
+        sources: s.sources,
+        total_questions: s.total,
         available_questions: s.questions.size,
         grades: Array.from(s.grades).sort(),
       }))
@@ -636,7 +650,9 @@ export function createApp(db, config) {
   app.post("/api/personal-exams/generate", limiter(30), async (req, res) => {
     const body = z
       .strictObject({
-        subject: z.string().min(1).max(50),
+        subject: z.string().min(1).max(80),
+        deduplicate: z.boolean().default(true),
+        exam_ids: z.array(uuid).min(1).optional(),
         question_count: z.coerce.number().int().min(1).max(500).default(10),
         time_limit_minutes: z.coerce.number().int().min(1).max(300).default(15),
         title: z.string().max(200).optional(),
@@ -644,23 +660,27 @@ export function createApp(db, config) {
       })
       .parse(req.body);
 
+    const requested = body.exam_ids && new Set(body.exam_ids);
     const examRows = (
       await db.query(
-        "SELECT content, grade FROM exams WHERE status='published' AND subject=$1",
+        "SELECT id, content, grade FROM exams WHERE status='published' AND subject=$1 ORDER BY created_at DESC, id",
         [body.subject],
       )
-    ).rows;
+    ).rows.filter((row) => !requested || requested.has(row.id));
+    if (requested && examRows.length !== requested.size)
+      throw httpError(400, "Đề nguồn đã thay đổi. Hãy mở lại cửa sổ tạo đề.");
 
     const pool = [];
     const seen = new Set();
     for (const row of examRows) {
       if (Array.isArray(row.content?.questions)) {
         for (const q of row.content.questions) {
-          const key = JSON.stringify(q.prompt);
-          if (!seen.has(key)) {
+          if (body.deduplicate) {
+            const key = personalQuestionKey(q);
+            if (seen.has(key)) continue;
             seen.add(key);
-            pool.push(q);
           }
+          pool.push(q);
         }
       }
     }
@@ -673,7 +693,7 @@ export function createApp(db, config) {
     }
 
     // Shuffle and pick
-    const shuffled = [...pool].sort(() => Math.random() - 0.5);
+    const shuffled = shuffle(pool);
     const count = Math.min(body.question_count, shuffled.length);
     const selected = shuffled.slice(0, count).map((q, idx) => ({
       ...q,

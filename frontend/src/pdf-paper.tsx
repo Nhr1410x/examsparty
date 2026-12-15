@@ -1,7 +1,66 @@
 import { BookOpen } from "lucide-react";
-import { AnswerDisplay, Blocks, renderRichContent } from "./components";
+import {
+  AnswerDisplay,
+  Blocks,
+  CodeHighlightContext,
+  renderRichContent,
+} from "./components";
 import { formatGrade, type Question } from "./types";
 import type { Paper, PdfMode } from "./pdf-export";
+
+const codeKeywords = new Set(
+  (
+    "def return class import from as if elif else while for in try except finally " +
+    "with pass break continue lambda function const let var async await switch case " +
+    "default new typeof void delete throw catch int float double char bool boolean " +
+    "struct typedef public private protected static final enum interface namespace " +
+    "using include package auto virtual override friend operator this template typename " +
+    "inline unsigned signed long short do sizeof explicit extern"
+  ).split(" "),
+);
+const codeLiterals = new Set([
+  "true",
+  "false",
+  "True",
+  "False",
+  "None",
+  "null",
+  "nullptr",
+  "undefined",
+]);
+
+function highlightPdfCode(code: string): React.ReactNode[] {
+  // Match identifiers separately so e.g. obj.method(x) never becomes one token.
+  const tokens =
+    /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#(?!(?:include|define|pragma)\b)[^\n]*)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`)|(\b\d+(?:\.\d+)?\b)|([_$\p{ID_Start}][$\p{ID_Continue}]*)|(\s+)|./gu;
+  const nodes: React.ReactNode[] = [];
+  const call = /\s*\(/y;
+  for (const match of code.matchAll(tokens)) {
+    const [text, comment, str, number, identifier, space] = match;
+    if (space) {
+      nodes.push(space);
+      continue;
+    }
+    let kind = "punct";
+    if (comment) kind = "com";
+    else if (str) kind = "str";
+    else if (number) kind = "num";
+    else if (identifier) {
+      if (codeKeywords.has(text)) kind = "kw";
+      else if (codeLiterals.has(text)) kind = "bool";
+      else {
+        call.lastIndex = match.index + text.length;
+        kind = call.test(code) ? "fn" : "var";
+      }
+    }
+    nodes.push(
+      <span key={match.index} className={`tok-${kind}`}>
+        {text}
+      </span>,
+    );
+  }
+  return nodes;
+}
 
 const letter = (i: number) => String.fromCharCode(65 + i);
 function answerKey(q: Question) {
@@ -141,7 +200,7 @@ export function PdfPaper({ paper, mode }: { paper: Paper; mode: PdfMode }) {
     </header>
   );
   return (
-    <>
+    <CodeHighlightContext.Provider value={highlightPdfCode}>
       {heading}
       <h1>{title}</h1>
       <div className="metadata">
@@ -191,6 +250,6 @@ export function PdfPaper({ paper, mode }: { paper: Paper; mode: PdfMode }) {
           ))}
         </div>
       )}
-    </>
+    </CodeHighlightContext.Provider>
   );
 }

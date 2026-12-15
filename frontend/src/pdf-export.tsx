@@ -1,7 +1,7 @@
 import { useId, useRef, useState } from "react";
 import { FileDown, Printer, X } from "lucide-react";
 import { api } from "./api";
-import type { ExamContent, Question } from "./types";
+import type { ExamCard, ExamContent, Question } from "./types";
 
 const modes = [
   ["questions", "Chỉ đề thi", "In đề để làm bài, không kèm đáp án."],
@@ -20,7 +20,15 @@ type Bank = {
   selected?: string[];
   total?: number;
 };
-type Source = { exam: Paper; bank?: never } | { bank: Bank; exam?: never };
+type PersonalSource = Pick<ExamCard, "title" | "question_count"> &
+  (
+    | { id: string }
+    | { create: () => Promise<ExamCard>; onCreated: (exam: ExamCard) => void }
+  );
+type Source =
+  | { exam: Paper; bank?: never; personal?: never }
+  | { bank: Bank; exam?: never; personal?: never }
+  | { personal: PersonalSource; exam?: never; bank?: never };
 
 export async function loadBank(bank: Bank): Promise<Paper> {
   const limit = 100;
@@ -58,23 +66,39 @@ export async function loadBank(bank: Bank): Promise<Paper> {
 export function PdfExport({
   exam,
   bank,
+  personal,
+  disabled,
   questionsOnly,
   small,
-}: Source & { questionsOnly?: boolean; small?: boolean }) {
+}: Source & { questionsOnly?: boolean; small?: boolean; disabled?: boolean }) {
   const dialog = useRef<HTMLDialogElement>(null);
+  // Retry a failed fetch/print against the same saved draw.
+  const created = useRef<ExamCard | null>(null);
+  const creating = personal && "create" in personal;
+  const blank = questionsOnly || !!personal;
   const id = useId();
   const [mode, setMode] = useState<PdfMode>("end");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  async function loadPaper(): Promise<Paper> {
+    if (exam) return exam;
+    if (bank) return loadBank(bank);
+    const examId =
+      "id" in personal
+        ? personal.id
+        : (created.current ??= await personal.create()).id;
+    const { content } = await api<{ content: Paper }>(`/exams/${examId}`);
+    return content;
+  }
   async function print() {
     setBusy(true);
     setError("");
     try {
-      const paper = exam ?? (await loadBank(bank));
+      const paper = await loadPaper();
       if (!paper.questions.length) throw new Error("Chưa có câu hỏi để xuất.");
       const { printPaper } = await import("./print-paper");
       if (!dialog.current?.open) return;
-      await printPaper(paper, questionsOnly ? "questions" : mode);
+      await printPaper(paper, blank ? "questions" : mode);
       dialog.current?.close();
     } catch (cause) {
       setError(
@@ -90,24 +114,32 @@ export function PdfExport({
     <>
       <button
         type="button"
+        disabled={disabled}
         className={`button secondary${small ? " small" : ""}`}
         onClick={() => {
           setError("");
           dialog.current?.showModal();
         }}
       >
-        <FileDown size={16} /> Xuất PDF
+        <FileDown size={16} />{" "}
+        {creating ? "Tạo & tải PDF" : personal ? "Tải PDF" : "Xuất PDF"}
       </button>
       <dialog
         ref={dialog}
         className="pdf-dialog"
         aria-labelledby={id}
+        onClose={() => {
+          if (creating && created.current) {
+            personal.onCreated(created.current);
+            created.current = null;
+          }
+        }}
         onCancel={(event) => {
           if (busy) event.preventDefault();
         }}
       >
         <div className="row between">
-          <h2 id={id}>Xuất PDF</h2>
+          <h2 id={id}>{personal ? "Tải đề tự luyện" : "Xuất PDF"}</h2>
           <button
             type="button"
             className="icon-button"
@@ -119,17 +151,25 @@ export function PdfExport({
           </button>
         </div>
         <p className="muted small">
-          {exam
-            ? `${exam.title} · ${exam.questions.length} câu`
-            : bank.selected?.length
-              ? `${bank.selected.length} câu đã chọn`
-              : `Tất cả câu hỏi theo bộ lọc${bank.total ? " (" + bank.total + " câu)" : ""}`}
+          {personal
+            ? `${personal.title} · ${personal.question_count} câu`
+            : exam
+              ? `${exam.title} · ${exam.questions.length} câu`
+              : bank.selected?.length
+                ? `${bank.selected.length} câu đã chọn`
+                : `Tất cả câu hỏi theo bộ lọc${bank.total ? " (" + bank.total + " câu)" : ""}`}
           {" · A4"}
         </p>
-        {questionsOnly ? (
+        {creating && (
+          <p>
+            Đề sẽ được lưu vào kho cá nhân khi bạn chọn in. Bạn có thể tải lại
+            đề này bất cứ lúc nào.
+          </p>
+        )}
+        {blank ? (
           <p>
             Chỉ xuất đề thi.{" "}
-            {exam &&
+            {(exam || personal) &&
               "Bạn có thể xuất kèm đáp án ở trang kết quả sau khi nộp bài."}
           </p>
         ) : (

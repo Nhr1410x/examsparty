@@ -157,6 +157,13 @@ export const examSchema = z
       });
   });
 
+// A shuffled copy has the same visible question, regardless of local IDs.
+// Compare full blocks (including images and code), never the answer key.
+export function personalQuestionKey(q) {
+  const parts = (items) => items?.map((item) => JSON.stringify(item.content)).sort();
+  return JSON.stringify([q.type, q.prompt, parts(q.options), parts(q.statements)]);
+}
+
 export function shuffle(items) {
   const result = [...items];
   for (let i = result.length - 1; i > 0; i--) {

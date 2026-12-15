@@ -6343,6 +6343,80 @@ td {
   font-size: 11.5px;
   color: var(--muted);
 }
+html:has(.generate-exam-dialog) {
+  overflow: hidden;
+}
+.personal-sources {
+  font-size: 13px;
+  margin-top: 4px;
+}
+.personal-sources summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--green-hover);
+  padding: 5px 0;
+}
+.personal-sources label {
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto 1fr auto;
+  gap: 10px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.personal-dedup {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  font-size: 14px;
+}
+.personal-sources input,
+.personal-dedup input {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  margin: 2px 0 0;
+  accent-color: var(--green);
+}
+.personal-dedup .small {
+  display: block;
+  margin-top: 3px;
+  line-height: 1.5;
+}
+.personal-exam-footer {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  gap: 8px;
+}
+.personal-exam-footer > .button {
+  font-size: 13px;
+  padding-inline: 12px;
+}
+.exam-card-actions.personal-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+@media (max-width: 640px) {
+  .generate-exam-dialog .modal-dialog-header,
+  .generate-exam-dialog .modal-dialog-body,
+  .personal-exam-footer {
+    padding: 14px 16px;
+  }
+  .personal-exam-footer {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .personal-exam-footer > .button {
+    padding-inline: 4px;
+    font-size: 12px;
+    white-space: normal;
+  }
+  .personal-exam-footer > .button:last-child {
+    grid-column: 1 / -1;
+  }
+}
 
 .chip-btn {
   display: inline-flex;
@@ -6367,6 +6441,10 @@ td {
   color: #ffffff;
   border-color: var(--green);
   box-shadow: 0 2px 6px rgba(5, 150, 105, 0.25);
+}
+.chip-btn.active:hover:not(:disabled) {
+  color: white;
+  background: var(--green-hover);
 }
 .chip-btn:disabled {
   opacity: 0.4;

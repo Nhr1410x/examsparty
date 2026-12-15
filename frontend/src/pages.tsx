@@ -963,7 +963,8 @@ export function RecentPage() {
                         Ngày tạo: {date(exam.created_at || exam.updated_at)}
                       </p>
                     </div>
-                    <div className="card-footer exam-card-actions">
+                    <div className="card-footer exam-card-actions personal-actions">
+                      <PdfExport personal={exam} small disabled={deletingId === exam.id} />
                       <button
                         type="button"
                         className="button small secondary danger-text"

@@ -44,6 +44,9 @@ export interface ExamContent {
 }
 export interface PersonalExamSubject {
   subject: string;
+  exam_count: number;
+  sources: { id: string; title: string; question_keys: number[] }[];
+  total_questions: number;
   available_questions: number;
   grades: string[];
 }

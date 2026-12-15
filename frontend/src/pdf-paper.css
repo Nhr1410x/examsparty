@@ -247,6 +247,18 @@ article .solution {
   border: 0;
   border-left: 2pt solid #07835e;
 }
+.tok-fn {
+  color: #194fa3;
+}
+.tok-kw,
+.tok-bool {
+  font-weight: 700;
+}
+.tok-com {
+  color: #62676e;
+  font-style: italic;
+}
+
 .code-block-header {
   display: none;
 }
@@ -256,9 +268,10 @@ pre {
   padding: 7pt;
   tab-size: 4;
 }
+pre,
 code {
   font:
-    10pt/1.4 Consolas,
+    10pt/1.25 Consolas,
     monospace;
 }
 .katex-display {

@@ -68,6 +68,8 @@ Trong ứng dụng xác thực: tạo tài khoản thủ công với khóa vừa
 - Ngân hàng câu hỏi đã xuất bản, không lộ đáp án; chọn một đề để luyện và chấm.
 - Để xuất PDF khổ A4, chọn **Xuất PDF** ở trang kết quả, bản xem trước khi soạn đề hoặc mục **Câu hỏi** trong quản trị. Chọn chỉ đề thi, đáp án cuối đề hoặc đáp án dưới từng câu. Nhấn **In / Lưu PDF**, chọn **Lưu dưới dạng PDF** trong hộp thoại in rồi lưu tệp.
 - Ngân hàng xuất các câu đã chọn hoặc toàn bộ câu khớp bộ lọc trên mọi trang nếu chưa chọn câu nào. Trang chi tiết đề và ngân hàng công khai chỉ xuất đề trống. Trang kết quả xuất toàn bộ đề theo thứ tự đã làm, kể cả khi đang lọc kết quả.
+- Trong **Tạo đề tự luyện**, mở **Đề nguồn** để chọn các đề đã xuất bản của môn học. Mặc định **Bỏ câu trùng** gộp các câu cùng dạng, nội dung và phương án, kể cả khi thứ tự phương án khác nhau. Tắt tùy chọn này để giữ mọi lượt xuất hiện (tối đa 500 câu mỗi đề).
+- **Tạo & tải PDF** lưu đề vào kho cá nhân khi xác nhận in. Nút **Tải PDF** trong kho cá nhân dùng lại đúng đề đã lưu. Trước khi nộp bài, bản in chỉ có câu hỏi và các phương án.
 - Luyện tập giữ thứ tự; kiểm tra từng câu để mở lời giải; lưu và tiếp tục.
 - Thi thử trộn một lần theo cấu hình đề; thời hạn máy chủ; làm mới giữ thứ tự. Hết hạn chấm câu đã lưu; đáp án chỉ có trong kết quả sau nộp.
 - Phiên có cookie sở hữu, bản chụp đề độc lập và khóa dòng PostgreSQL khi lưu/nộp. Không thể sửa câu trả lời sau nộp.
