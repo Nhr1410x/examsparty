@@ -1,4 +1,4 @@
-import { Fragment, lazy, Suspense, useEffect, useState } from "react";
+import { createContext, Fragment, lazy, Suspense, useContext, useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import {
   ArrowRight,
@@ -19,7 +19,6 @@ import {
   Eye,
   Pencil,
 } from "lucide-react";
-const MathContent = lazy(() => import("./math"));
 import { api, ApiError, download } from "./api";
 import { startAttempt } from "./attempt";
 import {
@@ -32,6 +31,17 @@ import {
   typeLabels,
   statusLabels,
 } from "./types";
+
+// The print document supplies the loaded renderer so Suspense never prints raw TeX.
+type MathRenderer = typeof import("./math").default;
+export const MathRendererContext = createContext<
+  MathRenderer | React.LazyExoticComponent<MathRenderer>
+>(lazy(() => import("./math")));
+
+function MathContent(props: React.ComponentProps<MathRenderer>) {
+  const Renderer = useContext(MathRendererContext);
+  return <Renderer {...props} />;
+}
 
 export function Notice({
   error,

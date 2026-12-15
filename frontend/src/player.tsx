@@ -21,6 +21,7 @@ import {
   Minimize2,
 } from "lucide-react";
 import { api, ApiError, useLoad } from "./api";
+import { PdfExport } from "./pdf-export";
 import { enterAttemptFullscreen, leaveAttemptFullscreen, startAttempt } from "./attempt";
 import {
   AnswerInput,
@@ -809,6 +810,7 @@ export function Results() {
               <Eye size={16} />
               Xem lại bài làm
             </button>
+            <PdfExport exam={{ ...data.snapshot, questions: rawQuestions }} />
             <button
               type="button"
               className="button secondary"

@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, date, download } from "./api";
+import { PdfExport } from "./pdf-export";
 import {
   AnswerInput,
   Badge,
@@ -420,6 +421,7 @@ export function ExamEditor({
                 </p>
               </div>
               <div className="row wrap" style={{ gap: 8 }}>
+                <PdfExport exam={parsedContent} small />
                 {onDirectSave && (
                   <button
                     type="button"
@@ -784,6 +786,7 @@ export function ExamPreview({
             {content.settings.time_limit_minutes} phút
           </p>
           <p>{content.description}</p>
+          <PdfExport exam={content} questionsOnly={!showAnswers} small />
         </div>
       )}
       {content.questions.map((q, i) => (

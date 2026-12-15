@@ -9487,3 +9487,34 @@ button.admin-report-question-snippet:hover {
 
 
 
+
+.pdf-dialog {
+  width: min(450px, calc(100vw - 28px));
+  padding: clamp(18px, 4vw, 26px);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  box-shadow: 0 20px 60px #0f172a33;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.pdf-dialog::backdrop { background: #0f172a80; }
+.pdf-dialog h2 { margin: 0; font-size: 20px; }
+.pdf-dialog p { margin: 12px 0 18px; font-size: 13px; line-height: 1.6; }
+.pdf-dialog label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 13px;
+  cursor: pointer;
+  margin: 8px 0;
+  font-size: 14px;
+}
+.pdf-dialog label:hover { border-color: var(--green); }
+.pdf-dialog label:has(:checked) { background: var(--green-light); border-color: var(--green); }
+.pdf-dialog label .small { display: block; margin-top: 3px; font-size: 12px; }
+.pdf-dialog input[type="radio"] { width: 17px; height: 17px; margin: 0; flex: none; accent-color: var(--green); }
+.pdf-dialog > .button { width: 100%; }

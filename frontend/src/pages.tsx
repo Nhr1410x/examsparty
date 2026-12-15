@@ -36,6 +36,7 @@ import {
   Landmark,
 } from "lucide-react";
 import { api, date, useLoad } from "./api";
+import { PdfExport } from "./pdf-export";
 import { enterAttemptFullscreen, startAttempt } from "./attempt";
 import {
   Blocks,
@@ -737,7 +738,10 @@ export function Detail() {
             {modePanelContent}
           </div>
 
-          <h2>Nội dung trong đề</h2>
+          <div className="row between wrap" style={{ marginBottom: 12 }}>
+            <h2 style={{ margin: 0 }}>Nội dung trong đề</h2>
+            <PdfExport exam={exam.content} questionsOnly small />
+          </div>
           <div className="panel preview-list">
             {exam.content.questions.map((q, i) => (
               <div key={q.client_id}>
@@ -1076,10 +1080,11 @@ export function Questions() {
     [difficulty, setDifficulty] = useState(""),
     [page, setPage] = useState(1),
     [answers, setAnswers] = useState<Record<string, Response>>({});
+  const bankUrl = `/questions?q=${encodeURIComponent(search)}${kind ? `&type=${kind}` : ""}${difficulty ? `&difficulty=${difficulty}` : ""}`;
   const { data, error, loading } = useLoad<{
     items: (Question & { id: string })[];
   }>(
-    `/questions?q=${encodeURIComponent(search)}&page=${page}${kind ? `&type=${kind}` : ""}${difficulty ? `&difficulty=${difficulty}` : ""}`,
+    `${bankUrl}&page=${page}`,
   );
   return (
     <>
@@ -1087,9 +1092,14 @@ export function Questions() {
         <div>
           <h1>Ngân hàng câu hỏi</h1>
         </div>
-        <Link className="button secondary" to="/exams">
-          Luyện theo đề <ArrowRight size={16} />
-        </Link>
+        <div className="row wrap">
+          {!loading && !!data?.items.length && (
+            <PdfExport bank={{ url: bankUrl }} questionsOnly />
+          )}
+          <Link className="button secondary" to="/exams">
+            Luyện theo đề <ArrowRight size={16} />
+          </Link>
+        </div>
       </div>
       <form
         className="search-box"

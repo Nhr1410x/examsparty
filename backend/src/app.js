@@ -460,7 +460,7 @@ export function createApp(db, config) {
     }
     const rows = (
       await db.query(
-        `SELECT id,content FROM questions WHERE ${where} ORDER BY updated_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        `SELECT id,content FROM questions WHERE ${where} ORDER BY updated_at DESC, id LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, limit, (page - 1) * limit],
       )
     ).rows;
@@ -2045,7 +2045,7 @@ export function createApp(db, config) {
     if (req.query.ids_only === "true") {
       const rows = (
         await db.query(
-          `SELECT id FROM questions WHERE ${where} ORDER BY updated_at DESC`,
+          `SELECT id FROM questions WHERE ${where} ORDER BY updated_at DESC, id`,
           values,
         )
       ).rows;
@@ -2061,7 +2061,7 @@ export function createApp(db, config) {
     );
     const questionsRows = (
       await db.query(
-        `SELECT * FROM questions WHERE ${where} ORDER BY updated_at DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+        `SELECT * FROM questions WHERE ${where} ORDER BY updated_at DESC, id LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
         [...values, limit, (page - 1) * limit],
       )
     ).rows;

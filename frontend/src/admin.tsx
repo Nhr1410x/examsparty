@@ -39,6 +39,7 @@ import {
   FileText,
 } from "lucide-react";
 import { api, date, useLoad } from "./api";
+import { PdfExport } from "./pdf-export";
 import { formatFileSize, DocumentViewerModal, SUBJECT_ICON_MAP } from "./documents";
 import {
   Badge,
@@ -987,13 +988,14 @@ function ManageQuestions() {
     revision,
   );
 
+  const bankUrl = `/admin/questions?q=${encodeURIComponent(query)}${filterSubject ? `&subject=${encodeURIComponent(filterSubject)}` : ""}${kind ? `&type=${kind}` : ""}${difficulty ? `&difficulty=${difficulty}` : ""}${filterStatus ? `&status=${filterStatus}` : ""}`;
   const { data, error, loading } = useLoad<{
     items: { id: string; content: Question; status: string; version: number; subject?: string }[];
     total: number;
     page: number;
     limit: number;
   }>(
-    `/admin/questions?page=${page}&q=${encodeURIComponent(query)}${filterSubject ? `&subject=${encodeURIComponent(filterSubject)}` : ""}${kind ? `&type=${kind}` : ""}${difficulty ? `&difficulty=${difficulty}` : ""}${filterStatus ? `&status=${filterStatus}` : ""}`,
+    `${bankUrl}&page=${page}`,
     revision,
   );
 
@@ -1001,7 +1003,7 @@ function ManageQuestions() {
     setBusy(true);
     try {
       const res = await api<{ ids: string[]; total: number }>(
-        `/admin/questions?ids_only=true&q=${encodeURIComponent(query)}${filterSubject ? `&subject=${encodeURIComponent(filterSubject)}` : ""}${kind ? `&type=${kind}` : ""}${difficulty ? `&difficulty=${difficulty}` : ""}${filterStatus ? `&status=${filterStatus}` : ""}`,
+        `${bankUrl}&ids_only=true`,
       );
       setSelected(Array.isArray(res?.ids) ? res.ids : []);
       setSelectMenuOpen(false);
@@ -1384,7 +1386,11 @@ function ManageQuestions() {
                 </div>
               )}
             </div>
-            <div className="admin-batch-actions">
+            <div className="admin-batch-actions row wrap">
+              <PdfExport
+                bank={{ url: bankUrl, selected: safeSelected, subject: filterSubject, total: data.total }}
+                small
+              />
               <button
                 type="button"
                 className={`button small admin-delete-btn ${safeSelected.length ? "danger" : "secondary"}`}

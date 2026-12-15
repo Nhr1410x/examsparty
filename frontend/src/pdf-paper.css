@@ -1,0 +1,269 @@
+@import "katex/dist/katex.min.css";
+
+@page {
+  size: A4;
+  margin: 14mm 15mm 18mm;
+  @bottom-left {
+    content: "examsparty";
+    font:
+      bold 9pt Arial,
+      sans-serif;
+    color: #056b50;
+  }
+  @bottom-right {
+    content: "Trang " counter(page) " / " counter(pages);
+    font:
+      9pt Arial,
+      sans-serif;
+    color: #485f65;
+  }
+}
+body {
+  margin: 0;
+  color: #16242d;
+  font:
+    12pt/1.35 Cambria,
+    "Times New Roman",
+    serif;
+  overflow-wrap: anywhere;
+  print-color-adjust: exact;
+  -webkit-print-color-adjust: exact;
+}
+header,
+.student,
+.brand {
+  display: flex;
+  align-items: center;
+}
+header {
+  justify-content: space-between;
+  gap: 16pt;
+  border-bottom: 1.3pt solid #056b50;
+  padding-bottom: 9pt;
+  font:
+    bold 10pt Arial,
+    sans-serif;
+  color: #056b50;
+}
+header > :last-child {
+  text-transform: uppercase;
+  text-align: right;
+}
+.brand {
+  font-size: 15pt;
+  color: #16242d;
+}
+.brand span {
+  color: #07835e;
+}
+.brand svg {
+  background: #07835e;
+  color: white;
+  padding: 4px;
+  border-radius: 5px;
+  margin-right: 7pt;
+}
+h1 {
+  font-size: 22pt;
+  line-height: 1.15;
+  margin: 12pt 0 5pt;
+}
+h2 {
+  font-size: 16pt;
+  margin: 16pt 0 5pt;
+}
+h1,
+h2,
+header,
+.prompt,
+.answer,
+.metadata {
+  break-after: avoid;
+}
+.metadata {
+  color: #056b50;
+  font:
+    bold 10.5pt/1.4 Arial,
+    sans-serif;
+  white-space: pre-wrap;
+  margin-bottom: 12pt;
+}
+.student {
+  font:
+    10.5pt Arial,
+    sans-serif;
+  gap: 8pt;
+  margin: 16pt 0 13pt;
+}
+.student span,
+.blank,
+.essay div {
+  flex: 1;
+  border-bottom: 1px dotted #485f65;
+  height: 14pt;
+}
+.student span:first-child {
+  flex: 3;
+  margin-right: 12pt;
+}
+article,
+.solution {
+  border-top: 0.6pt solid #ccdad7;
+  padding: 10pt 0;
+  break-inside: avoid;
+}
+article {
+  padding-left: 44pt;
+}
+.prompt {
+  position: relative;
+}
+.prompt b {
+  position: absolute;
+  right: 100%;
+  width: 44pt;
+}
+article:nth-of-type(n + 100) {
+  padding-left: 60pt;
+}
+article:nth-of-type(n + 100) .prompt b {
+  width: 60pt;
+}
+b {
+  color: #056b50;
+  font:
+    bold 11pt/1.45 Arial,
+    sans-serif;
+}
+p,
+pre {
+  margin: 0;
+}
+.blocks > * + *,
+p + p,
+.solution .blocks:not(:empty) {
+  margin-top: 5pt;
+}
+img {
+  display: block;
+  max-width: 100%;
+  max-height: 120mm;
+  object-fit: contain;
+}
+.choices {
+  display: grid;
+  grid-template-columns: max-content;
+  gap: 4pt 10pt;
+  margin-top: 6pt;
+}
+.option {
+  display: flex;
+  align-items: baseline;
+  gap: 5pt;
+  break-inside: avoid;
+}
+.option .blocks {
+  min-width: 0;
+}
+.option > strong {
+  flex: none;
+}
+.box {
+  display: inline-block;
+  width: 8pt;
+  height: 8pt;
+  border: 0.7pt solid #485f65;
+  flex: none;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 6pt 0 0;
+  table-layout: fixed;
+}
+tr,
+.summary,
+.essay,
+.math-display {
+  break-inside: avoid;
+}
+th,
+td {
+  padding: 4pt 6pt;
+  border: 0.6pt solid #ccdad7;
+}
+th {
+  background: #ecf6f2;
+  color: #056b50;
+  font:
+    bold 10pt Arial,
+    sans-serif;
+}
+.statements th:first-child {
+  text-align: left;
+}
+.statements tr > :nth-child(n + 2) {
+  width: 40pt;
+  text-align: center;
+}
+.blank {
+  width: 48%;
+}
+.essay div {
+  height: 22pt;
+}
+.end {
+  font:
+    bold 10pt Arial,
+    sans-serif;
+  text-align: center;
+  margin: 16pt 0 0;
+  break-before: avoid;
+}
+.solutions {
+  break-before: page;
+}
+.summary {
+  font-size: 11pt;
+  text-align: center;
+  font-weight: bold;
+}
+.truth {
+  display: inline-block;
+  margin-right: 5pt;
+}
+.summary .truth {
+  margin: 0 2pt;
+}
+.answer {
+  font-weight: bold;
+}
+.answer b {
+  margin-right: 5pt;
+}
+article .solution {
+  margin-top: 9pt;
+  padding: 5pt 0 0 9pt;
+  border: 0;
+  border-left: 2pt solid #07835e;
+}
+.code-block-header {
+  display: none;
+}
+pre {
+  white-space: pre-wrap;
+  background: #f2f6f5;
+  padding: 7pt;
+  tab-size: 4;
+}
+code {
+  font:
+    10pt/1.4 Consolas,
+    monospace;
+}
+.katex-display {
+  margin: 4pt 0;
+}
+.katex {
+  font-size: 1.08em;
+}
