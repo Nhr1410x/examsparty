@@ -28,7 +28,10 @@ try {
   await migrate(db);
   await seed(db, config);
 } catch (err) {
-  console.error("Migration or seed warning:", err);
+  console.error("Database initialization failed:", err.code || err.name);
+  await db.end();
+  process.exitCode = 1;
+  throw new Error("Database initialization failed");
 }
 const server = createApp(db, config).listen(
   Number(process.env.PORT) || 3001,

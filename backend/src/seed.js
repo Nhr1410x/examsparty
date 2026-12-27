@@ -311,6 +311,7 @@ export async function seed(db, config) {
     }
   }
 
+  if (!config.seedDemo) return;
   // Seed initial sample documents only if never seeded before
   const seededCheck = await db
     .query("SELECT value FROM settings WHERE key='documents_seeded'")

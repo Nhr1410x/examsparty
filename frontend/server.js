@@ -37,7 +37,7 @@ app.use(
     pathFilter: "/api",
     target,
     changeOrigin: true,
-    secure: false,
+    secure: true,
     timeout: 120000,
     proxyTimeout: 120000,
     on: {

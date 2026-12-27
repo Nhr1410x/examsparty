@@ -1,17 +1,21 @@
 import pg from "pg";
 
 export function createDatabase(url, ssl = false) {
+  const endpoint = new URL(url);
+  const neon = endpoint.hostname.endsWith(".neon.tech");
+  const secure = ssl || neon;
+  if (secure) {
+    // pg can replace the TLS options with sslmode from a provider's URL.
+    for (const key of ["ssl", "sslmode", "uselibpqcompat", "sslrootcert", "sslcert", "sslkey"])
+      endpoint.searchParams.delete(key);
+  }
   const pool = new pg.Pool({
-    connectionString: url,
-    max: 10,
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
-    ssl: ssl
-      ? {
-          rejectUnauthorized:
-            process.env.DATABASE_SSL_REJECT_UNAUTHORIZED === "true",
-        }
-      : undefined,
+    connectionString: endpoint.href,
+    max: neon ? 5 : 10,
+    idleTimeoutMillis: neon ? 10000 : 30000,
+    connectionTimeoutMillis: neon ? 15000 : 5000,
+    ssl: secure ? { rejectUnauthorized: true } : undefined,
+    enableChannelBinding: endpoint.searchParams.get("channel_binding") === "require",
   });
 
   pool.on("error", (err) => {
