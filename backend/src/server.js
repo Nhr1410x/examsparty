@@ -1,6 +1,7 @@
 import { createDatabase, migrate } from "./db.js";
 import { seed } from "./seed.js";
 import { createApp } from "./app.js";
+import { processPractice } from "./practice.js";
 
 const config = {
   production: process.env.NODE_ENV === "production",
@@ -9,6 +10,11 @@ const config = {
   adminPassword: process.env.ADMIN_PASSWORD,
   totpSecret: process.env.ADMIN_TOTP_SECRET,
   seedDemo: process.env.SEED_DEMO === "true",
+  gemini: process.env.GEMINI_GRADING_ENABLED === "true" ? {
+    key: process.env.GEMINI_API_KEY,
+    model: process.env.GEMINI_MODEL,
+    maxCalls: Number(process.env.GEMINI_MAX_CALLS_PER_EXAM ?? 300),
+  } : undefined,
 };
 if (!process.env.DATABASE_URL)
   throw new Error("DATABASE_URL is required. See backend/.env.example.");
@@ -38,6 +44,15 @@ const server = createApp(db, config).listen(
   "0.0.0.0",
   () => console.log("Examsparty API ready"),
 );
+async function runPractice() {
+  try {
+    await processPractice(db, config);
+  } catch (err) {
+    console.error("Practice worker:", err.code || err.name);
+  }
+  if (server.listening) setTimeout(runPractice, 3000).unref();
+}
+server.once("listening", runPractice);
 async function shutdown() {
   server.close(async () => {
     await db.end();

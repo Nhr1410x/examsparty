@@ -913,6 +913,9 @@ export function RecentPage() {
           <Lock size={14} />
           Kho đề cá nhân ({personalData?.items.length ?? 0})
         </button>
+        <Link className="button secondary small" to="/practice-history">
+          Bài làm qua liên kết
+        </Link>
       </div>
 
       {tab === "personal" ? (

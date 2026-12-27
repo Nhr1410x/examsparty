@@ -26,6 +26,7 @@ import {
   PanelLeft,
   Smartphone,
   BookMarked,
+  ClipboardList,
 } from "lucide-react";
 import { api } from "./api";
 import { User } from "./types";
@@ -39,6 +40,7 @@ const DocumentsPage = lazy(() =>
 );
 const Admin = lazy(() => import("./admin").then((m) => ({ default: m.Admin })));
 import "./style.css";
+const Practice = lazy(() => import("./practice"));
 
 const nav = [
   { to: "/", label: "Tổng quan", icon: LayoutDashboard },
@@ -46,6 +48,7 @@ const nav = [
   { to: "/questions", label: "Ngân hàng câu hỏi", icon: FileQuestion },
   { to: "/documents", label: "Tài liệu học tập", icon: BookMarked },
   { to: "/recent", label: "Không gian học tập", icon: GraduationCap },
+  { to: "/organize", label: "Đề tôi tổ chức", icon: ClipboardList },
 ];
 function Layout() {
   const [theme, setTheme] = useState(
@@ -234,7 +237,7 @@ function Layout() {
             <div className="guest-info">
               <span className="avatar">{user ? "A" : "K"}</span>
               <div>
-                <strong>{user ? "Quản trị viên" : "Chào bạn học"}</strong>
+                <strong>{user?.role === "organizer" ? "Người tổ chức" : user ? "Quản trị viên" : "Chào bạn học"}</strong>
                 <small>
                   {user ? user.email : "Học tập tự do"}
                 </small>
@@ -320,6 +323,10 @@ function Layout() {
               <Route path="/attempts/:id/results" element={<Results />} />
               <Route path="/contribute" element={<Contribution />} />
               <Route path="/admin/*" element={<Admin />} />
+              <Route path="/organize/*" element={<Practice />} />
+              <Route path="/join/:code" element={<Practice />} />
+              <Route path="/practice/:attempt" element={<Practice />} />
+              <Route path="/practice-history" element={<Practice />} />
               <Route
                 path="*"
                 element={

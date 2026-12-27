@@ -41,7 +41,7 @@ export const defaultDocumentSubjects = [
   { id: "dgnl", name: "ĐGNL - ĐGTD", desc: "Đề cương tổng hợp tư duy định lượng & định tính", tone: "purple", icon: "GraduationCap", active: true },
 ];
 
-export async function migrate(db) {
+export async function createTables(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS users (
       id uuid PRIMARY KEY, email text UNIQUE NOT NULL, password_hash text NOT NULL,
@@ -75,6 +75,35 @@ export async function migrate(db) {
       started_at timestamptz NOT NULL, expires_at timestamptz, submitted_at timestamptz
     );
     CREATE INDEX IF NOT EXISTS attempts_owner ON attempts(owner_id,status);
+    CREATE TABLE IF NOT EXISTS practice_exams (
+      id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES users(id),
+      version integer NOT NULL, share_code text UNIQUE, updated_at timestamptz NOT NULL DEFAULT now()
+    );
+    ALTER TABLE practice_exams ADD COLUMN IF NOT EXISTS ai_calls integer NOT NULL DEFAULT 0;
+    CREATE INDEX IF NOT EXISTS practice_owner ON practice_exams(owner_id);
+    CREATE TABLE IF NOT EXISTS practice_files (
+      id uuid PRIMARY KEY, data text NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS practice_versions (
+      exam_id uuid REFERENCES practice_exams(id), version integer NOT NULL,
+      content jsonb NOT NULL, paper uuid REFERENCES practice_files(id), key_file uuid REFERENCES practice_files(id),
+      PRIMARY KEY(exam_id,version)
+    );
+    CREATE TABLE IF NOT EXISTS practice_attempts (
+      id uuid PRIMARY KEY, exam_id uuid NOT NULL, version integer NOT NULL,
+      session_id uuid NOT NULL REFERENCES sessions(id), learner text NOT NULL, learner_code text NOT NULL,
+      started_at timestamptz NOT NULL, expires_at timestamptz, submitted_at timestamptz,
+      responses jsonb NOT NULL DEFAULT '{}', revision integer NOT NULL DEFAULT 0,
+      grades jsonb, score numeric, history jsonb NOT NULL DEFAULT '[]',
+      FOREIGN KEY(exam_id,version) REFERENCES practice_versions(exam_id,version)
+    );
+    CREATE INDEX IF NOT EXISTS practice_attempts_exam ON practice_attempts(exam_id,session_id,started_at);
+    CREATE INDEX IF NOT EXISTS practice_deadlines ON practice_attempts(expires_at) WHERE submitted_at IS NULL;
+    CREATE TABLE IF NOT EXISTS practice_jobs (
+      attempt_id uuid REFERENCES practice_attempts(id), question_id text NOT NULL,
+      tries integer NOT NULL DEFAULT 0, available_at timestamptz NOT NULL DEFAULT now(),
+      PRIMARY KEY(attempt_id,question_id)
+    );
     CREATE TABLE IF NOT EXISTS submissions (
       id uuid PRIMARY KEY, owner_id uuid NOT NULL REFERENCES sessions(id), contact text NOT NULL,
       tracking_hash text UNIQUE NOT NULL, content jsonb NOT NULL, status text NOT NULL DEFAULT 'pending',
@@ -120,6 +149,10 @@ export async function migrate(db) {
     CREATE INDEX IF NOT EXISTS documents_filter ON documents(status,subject,grade,category);
     CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value jsonb NOT NULL);
   `);
+}
+
+export async function migrate(db) {
+  await createTables(db);
   await db.query(
     "INSERT INTO settings (key,value) VALUES ('policy','{\"contributions_enabled\":true}') ON CONFLICT (key) DO NOTHING",
   );

@@ -3491,6 +3491,7 @@ function ManageUsers({ self }: { self: string }) {
             Vai trò
             <select value={role} onChange={(e) => setRole(e.target.value)}>
               <option value="contributor">Người đóng góp</option>
+              <option value="organizer">Người tổ chức</option>
               <option value="admin">Quản trị viên</option>
             </select>
           </label>
@@ -3533,6 +3534,7 @@ function ManageUsers({ self }: { self: string }) {
                         >
                           <option value="admin">Admin</option>
                           <option value="contributor">Người đóng góp</option>
+                          <option value="organizer">Người tổ chức</option>
                         </select>
                       </td>
                       <td>

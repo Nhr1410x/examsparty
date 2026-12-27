@@ -21,6 +21,7 @@ import {
 } from "./domain.js";
 import { transaction, defaultDocumentSubjects } from "./db.js";
 import { createZipArchive } from "./zip.js";
+import { mountPractice } from "./practice.js";
 
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const secret = () => randomBytes(32).toString("hex");
@@ -292,10 +293,10 @@ export function createApp(db, config) {
       !user ||
       !passwordOk ||
       user.status !== "active" ||
-      user.role !== "admin"
+      !["admin", "organizer"].includes(user.role)
     )
       throw httpError(401, "Email hoặc mật khẩu không chính xác.");
-    if (config.totpSecret) {
+    if (user.role === "admin" && config.totpSecret) {
       const totp = new OTPAuth.TOTP({
         secret: OTPAuth.Secret.fromBase32(config.totpSecret),
       });
@@ -314,7 +315,7 @@ export function createApp(db, config) {
     );
     setCookie(res, token);
     req.user = user;
-    await audit(db, req, "login", "user", user.id, "Đăng nhập quản trị");
+    await audit(db, req, "login", "user", user.id, "Đăng nhập " + user.role);
     res.json({ user: { id: user.id, email: user.email, role: user.role } });
   });
   app.post("/api/auth/logout", async (req, res) => {
@@ -327,6 +328,7 @@ export function createApp(db, config) {
     res.json({ ok: true });
   });
 
+  mountPractice(app, db, config, limiter);
   const examCard = (row) => {
     const { content, ...rest } = row;
     return {
@@ -2308,7 +2310,7 @@ export function createApp(db, config) {
         .strictObject({
           email: z.email(),
           password: z.string().min(12).max(200),
-          role: z.enum(["admin", "contributor"]),
+          role: z.enum(["admin", "contributor", "organizer"]),
         })
         .parse(req.body),
       id = randomUUID(),
@@ -2326,7 +2328,7 @@ export function createApp(db, config) {
     uuid.parse(req.params.id);
     const { role, status } = z
       .strictObject({
-        role: z.enum(["admin", "contributor"]),
+        role: z.enum(["admin", "contributor", "organizer"]),
         status: z.enum(["active", "blocked"]),
       })
       .parse(req.body);
