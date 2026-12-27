@@ -43,7 +43,4 @@ services:
       - key: NODE_ENV
         value: production
       - key: API_PROXY_TARGET
-        fromService:
-          name: examsparty-api
-          type: web
-          property: url
+        value: https://examsparty-api.onrender.com
