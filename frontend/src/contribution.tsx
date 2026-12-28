@@ -20,6 +20,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { api, date, download } from "./api";
+import { downloadExam, jsonFiles, preparePreview, readExamFiles } from "./exam-json";
 import { PdfExport } from "./pdf-export";
 import {
   AnswerInput,
@@ -114,11 +115,18 @@ export function ExamEditor({
     ];
     update({ ...form, questions });
   }
-  async function showForm() {
+  async function showForm(next: "form" | "preview" = "form") {
     setIssue(null);
     setBusy(true);
     try {
-      const content = JSON.parse(raw);
+      const parsed = JSON.parse(raw);
+      const content = await preparePreview(normalizeExamPayload(parsed));
+      if (next === "preview") {
+        update(content);
+        setMode("preview");
+        return;
+      }
+      if (JSON.stringify(content) !== JSON.stringify(parsed)) update(content);
       try {
         const result = await api<{ content: ExamContent }>(
           "/contributions/validate",
@@ -282,7 +290,8 @@ export function ExamEditor({
           <button
             type="button"
             className={mode === "preview" ? "active" : ""}
-            onClick={() => setMode("preview")}
+            disabled={busy}
+            onClick={() => mode === "json" ? void showForm("preview") : setMode("preview")}
           >
             <Eye size={15} />
             Xem trước câu hỏi
@@ -318,21 +327,19 @@ export function ExamEditor({
             Nhập JSON
             <input
               type="file"
-              accept="application/json,.json"
+              accept={jsonFiles}
+              multiple
               disabled={busy}
               onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                if (f.size > 2 * 1024 * 1024) {
-                  setIssue(new Error("File JSON tối đa 2 MB."));
-                  return;
-                }
+                const files = Array.from(e.target.files || []);
+                e.target.value = "";
+                if (!files.length) return;
                 setIssue(null);
                 setSavedNotice("");
-                const text = await f.text();
+                setBusy(true);
                 try {
-                  const rawParsed = JSON.parse(text);
-                  const normalized = normalizeExamPayload(rawParsed);
+                  const [exam] = await readExamFiles(files);
+                  const normalized = await preparePreview(exam);
                   const formatted = JSON.stringify(normalized, null, 2);
                   onChange(formatted);
                   setForm(normalized);
@@ -342,17 +349,10 @@ export function ExamEditor({
                       `Đã nạp file đề thi "${normalized.title}" (${normalized.questions.length} câu hỏi).\n\nBạn có muốn lưu ngay đề thi này vào cơ sở dữ liệu không?`,
                     );
                     if (saveNow) {
-                      setBusy(true);
-                      try {
-                        await onDirectSave(normalized);
-                        setSavedNotice(
-                          `Đã nhập và lưu đề "${normalized.title}" vào cơ sở dữ liệu thành công!`,
-                        );
-                      } catch (err) {
-                        setIssue(err);
-                      } finally {
-                        setBusy(false);
-                      }
+                      await onDirectSave(normalized);
+                      setSavedNotice(
+                        `Đã nhập và lưu đề "${normalized.title}" vào cơ sở dữ liệu thành công!`,
+                      );
                     } else {
                       setSavedNotice(
                         `Đã nạp file JSON vào bản xem trước. Hãy nhấn "Lưu vào database" khi bạn muốn lưu.`,
@@ -362,11 +362,10 @@ export function ExamEditor({
                     setSavedNotice(`Đã nạp file JSON vào trình soạn thảo.`);
                   }
                 } catch (err) {
-                  onChange(text);
-                  setMode("json");
                   setIssue(err);
+                } finally {
+                  setBusy(false);
                 }
-                e.target.value = "";
               }}
             />
           </label>
@@ -540,7 +539,7 @@ export function ExamEditor({
           />
           <span className="hint">
             Hỗ trợ single_choice, multiple_choice, true_false, short_answer,
-            essay. Nội dung dạng text, math, code, image. Không nhận HTML.
+            essay. Với ảnh, dùng type "image" và value là chuỗi Base64 hoặc tên tệp ảnh chọn cùng JSON.
           </span>
         </label>
       ) : (
@@ -935,15 +934,11 @@ export function Contribution() {
     setView("editor");
   }
 
-  async function handleImportJson(file: File) {
-    if (file.size > 2 * 1024 * 1024) {
-      alert("File JSON tối đa 2 MB.");
-      return;
-    }
+  async function handleImportJson(files: File[]) {
+    setBusy(true);
     try {
-      const text = await file.text();
-      const parsed = JSON.parse(text);
-      const normalized = normalizeExamPayload(parsed);
+      const [exam] = await readExamFiles(files);
+      const normalized = await preparePreview(exam);
       setActiveSubmission(null);
       setTrackingCode("");
       setRaw(JSON.stringify(normalized, null, 2));
@@ -952,6 +947,8 @@ export function Contribution() {
       setView("editor");
     } catch (e: any) {
       alert("File JSON không hợp lệ: " + (e?.message || e));
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -992,7 +989,8 @@ export function Contribution() {
     setBusy(true);
     setIssue(null);
     try {
-      const payload = normalizeExamPayload(JSON.parse(raw));
+      const payload = await preparePreview(normalizeExamPayload(JSON.parse(raw)));
+      setRaw(JSON.stringify(payload, null, 2));
       const validated = await api<{ content: ExamContent }>(
         "/contributions/validate",
         "POST",
@@ -1050,7 +1048,8 @@ export function Contribution() {
     setBusy(true);
     setIssue(null);
     try {
-      const payload = normalizeExamPayload(JSON.parse(raw));
+      const payload = await preparePreview(normalizeExamPayload(JSON.parse(raw)));
+      setRaw(JSON.stringify(payload, null, 2));
       await api("/contributions/revise", "PUT", {
         code: trackingCode,
         content: payload,
@@ -1281,10 +1280,12 @@ export function Contribution() {
                 Nhập JSON
                 <input
                   type="file"
-                  accept="application/json,.json"
+                  accept={jsonFiles}
+                  multiple
+                  disabled={busy}
                   onChange={(e) => {
-                    const f = e.target.files?.[0];
-                    if (f) void handleImportJson(f);
+                    const files = Array.from(e.target.files || []);
+                    if (files.length) void handleImportJson(files);
                     e.target.value = "";
                   }}
                 />
@@ -1555,7 +1556,8 @@ export function Contribution() {
                 </div>
                 <h3>Bạn chưa gửi đề thi đóng góp nào</h3>
                 <p>
-                  Hãy cùng cộng đồng xây dựng kho đề phong phú và chuẩn mực. Bạn có thể soạn đề trực tiếp hoặc nạp từ file JSON mẫu có sẵn.
+                  Bạn có thể soạn đề trực tiếp hoặc nhập JSON có ảnh Base64.
+                  Nếu đề dùng tên tệp ảnh, hãy chọn các ảnh cùng tệp JSON.
                 </p>
                 <div className="row wrap center" style={{ gap: 10, justifyContent: "center" }}>
                   <button
@@ -1571,10 +1573,12 @@ export function Contribution() {
                     Nhập file JSON
                     <input
                       type="file"
-                      accept="application/json,.json"
+                      accept={jsonFiles}
+                      multiple
+                      disabled={busy}
                       onChange={(e) => {
-                        const f = e.target.files?.[0];
-                        if (f) void handleImportJson(f);
+                        const files = Array.from(e.target.files || []);
+                        if (files.length) void handleImportJson(files);
                         e.target.value = "";
                       }}
                     />
@@ -1727,17 +1731,17 @@ export function Contribution() {
                       <button
                         type="button"
                         className="button secondary"
-                        onClick={() => {
+                        onClick={async () => {
                           try {
                             const parsed = JSON.parse(raw);
-                            download(`${parsed.title || "de-thi"}.json`, parsed);
-                          } catch {
-                            alert("Đề thi chưa đúng định dạng JSON để tải về.");
+                            await downloadExam(parsed);
+                          } catch (err) {
+                            setIssue(err);
                           }
                         }}
                       >
                         <Download size={15} />
-                        Lưu file JSON về máy
+                        Lưu JSON kèm ảnh
                       </button>
                     </div>
                   </div>

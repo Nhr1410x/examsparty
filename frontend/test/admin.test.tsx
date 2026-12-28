@@ -197,6 +197,10 @@ test("admin imports JSON file directly into database", async () => {
       exams.push(newExam);
       body = { id: "exam-imported" };
       status = 201;
+    } else if (url === "/api/admin/exams/import" && options?.method === "POST") {
+      createdExams.push(...JSON.parse(String(options.body)));
+      body = { ids: ["exam-with-image"] };
+      status = 201;
     } else if (url.startsWith("/api/admin/exams?")) {
       body = { items: exams };
     }
@@ -223,9 +227,10 @@ test("admin imports JSON file directly into database", async () => {
     await act(async () => button("Quản lý đề").click());
 
     const fileInput = document.querySelector<HTMLInputElement>(
-      'input[type="file"][accept="application/json,.json"]',
+      'input[type="file"][accept*="application/json"]',
     )!;
     assert.ok(fileInput, "Direct JSON import file input exists");
+    assert.equal(fileInput.multiple, true);
 
     const sampleJson = JSON.stringify({
       title: "Đề kiểm tra 15 phút Số học",
@@ -269,6 +274,39 @@ test("admin imports JSON file directly into database", async () => {
       document.body.textContent || "",
       /Đã nhập và lưu thành công 1 đề thi "Đề kiểm tra 15 phút Số học" vào cơ sở dữ liệu/,
     );
+    const withImages = JSON.parse(sampleJson);
+    const png =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+    withImages.questions[0].prompt.push({ type: "image", src: "images/hinh.png" });
+    withImages.questions[0].explanation = [
+      { type: "image", base64: png, alt: "Lời giải" },
+    ];
+    const imageFile = new dom.window.File(
+      [Buffer.from(png, "base64")],
+      "hinh.png",
+      { type: "image/png" },
+    );
+    const imageJson = { ...fakeFile, text: async () => JSON.stringify(withImages) };
+    Object.defineProperty(fileInput, "files", {
+      value: [imageJson, imageFile],
+      configurable: true,
+    });
+    const reader = globalThis.FileReader;
+    globalThis.FileReader = dom.window.FileReader;
+    try {
+      await act(async () => {
+        fileInput.dispatchEvent(new dom.window.Event("change", { bubbles: true }));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      });
+    } finally {
+      globalThis.FileReader = reader;
+    }
+    assert.equal(createdExams.length, 2);
+    assert.equal(
+      createdExams[1].questions[0].prompt[1].value,
+      "data:image/png;base64," + png,
+    );
+    assert.equal(createdExams[1].questions[0].explanation[0].value, png);
   } finally {
     await act(async () => root.unmount());
     globalThis.fetch = originalFetch;

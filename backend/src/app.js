@@ -49,8 +49,7 @@ const pagination = (req) =>
       limit: z.coerce.number().int().min(1).max(1000).default(12),
     })
     .parse(req.query);
-const assetIds = (content) => {
-  const ids = new Set();
+function* imageBlocks(content) {
   for (const q of content.questions)
     for (const blocks of [
       q.prompt,
@@ -58,15 +57,53 @@ const assetIds = (content) => {
       ...(q.options || []).map((o) => o.content),
       ...(q.statements || []).map((s) => s.content),
     ])
-      for (const b of blocks || []) if (b.type === "image") ids.add(b.asset_id);
-  return [...ids];
-};
+      for (const b of blocks || []) if (b?.type === "image") yield b;
+}
+const assetIds = (content) => [
+  ...new Set(Array.from(imageBlocks(content), (b) => b.asset_id)),
+];
+
+function imageType(b) {
+  if (
+    b.length > 24 &&
+    b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
+  )
+    return "image/png";
+  if (b.length > 12 && b[0] === 255 && b[1] === 216 && b[2] === 255)
+    return "image/jpeg";
+  if (
+    b.length > 16 &&
+    b.toString("ascii", 0, 4) === "RIFF" &&
+    b.toString("ascii", 8, 12) === "WEBP"
+  )
+    return "image/webp";
+  return null;
+}
+
+function decodeImage(value) {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,/i.exec(value);
+  const encoded = value.slice(match?.[0].length ?? 0).replace(/\s/g, "");
+  const data = Buffer.from(encoded, "base64");
+  if (data.length > 2 * 1024 * 1024)
+    throw httpError(400, "Mỗi ảnh tối đa 2 MB.");
+  const mime = imageType(data);
+  if (
+    !mime ||
+    (match && mime !== match[1].toLowerCase()) ||
+    data.toString("base64").replace(/=+$/, "") !== encoded.replace(/=+$/, "") ||
+    !/^[a-zA-Z0-9+/]+={0,2}$/.test(encoded)
+  )
+    throw httpError(
+      400,
+      "Ảnh Base64 không hợp lệ. Hãy dùng PNG, JPEG hoặc WebP.",
+    );
+  return { data, mime };
+}
 export function createApp(db, config) {
   const app = express();
   app.disable("x-powered-by");
   app.set("trust proxy", 1);
   app.use(helmet());
-  app.use(express.json({ limit: "2mb" }));
   app.use(cookieParser());
   app.get("/api/health", async (req, res) => {
     await db.query("SELECT 1");
@@ -268,6 +305,73 @@ export function createApp(db, config) {
       throw httpError(403, "Bạn không có quyền quản trị.");
     next();
   };
+  // Convert inline images to ordinary assets before the exam schema is applied.
+  const blockList = z.array(z.unknown()).max(30);
+  const choices = z.array(z.looseObject({ content: blockList })).max(20);
+  const importShape = z.looseObject({
+    questions: z
+      .array(
+        z.looseObject({
+          prompt: blockList,
+          explanation: blockList.optional(),
+          options: choices.optional(),
+          statements: choices.optional(),
+        }),
+      )
+      .max(200),
+  });
+  async function importExams(req, res, publish) {
+    const items = z
+      .array(importShape)
+      .min(1)
+      .max(publish ? 100 : 1)
+      .parse(req.body);
+    const images = new Map();
+    for (const item of items) {
+      for (const block of imageBlocks(item)) {
+        if (typeof block.value !== "string" || !block.value) continue;
+        let image = images.get(block.value);
+        if (!image) {
+          image = { id: randomUUID(), ...decodeImage(block.value) };
+          images.set(block.value, image);
+        }
+        block.asset_id = image.id;
+        delete block.value;
+      }
+    }
+    const exams = items.map((item) => examSchema.parse(item));
+    const result = await transaction(db, async (client) => {
+      for (const { id, data, mime } of images.values()) {
+        await client.query(
+          "INSERT INTO assets (id,owner_id,mime_type,size,data) VALUES ($1,$2,$3,$4,$5)",
+          [id, req.session.id, mime, data.length, data],
+        );
+      }
+      const ids = [];
+      for (const content of exams) {
+        await checkAssets(content, req, client);
+        if (publish) {
+          const id = await writeExam(client, content, "published", req.user.id);
+          await audit(client, req, "create", "exam", id, content.title);
+          ids.push(id);
+        }
+      }
+      return publish ? { ids } : { content: exams[0] };
+    });
+    res.status(publish ? 201 : 200).json(result);
+  }
+  const importBody = express.json({ limit: "12mb" });
+  app.post(
+    "/api/admin/exams/import",
+    admin,
+    limiter(20),
+    importBody,
+    (req, res) => importExams(req, res, true),
+  );
+  app.post("/api/contributions/import", limiter(12), importBody, (req, res) =>
+    importExams(req, res, false),
+  );
+  app.use(express.json({ limit: "2mb" }));
   app.get("/api/session", (req, res) =>
     res.json({ user: req.user || null, demo: Boolean(config.demo) }),
   );
@@ -1017,17 +1121,7 @@ export function createApp(db, config) {
       const f = req.file;
       if (!f) throw httpError(400, "Vui lòng chọn ảnh PNG, JPEG hoặc WebP.");
       const b = f.buffer;
-      const mime =
-        b.length > 24 &&
-        b.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]))
-          ? "image/png"
-          : b.length > 12 && b[0] === 255 && b[1] === 216 && b[2] === 255
-            ? "image/jpeg"
-            : b.length > 16 &&
-                b.toString("ascii", 0, 4) === "RIFF" &&
-                b.toString("ascii", 8, 12) === "WEBP"
-              ? "image/webp"
-              : null;
+      const mime = imageType(b);
       if (!mime || mime !== f.mimetype)
         throw httpError(
           400,
@@ -2731,7 +2825,7 @@ export function createApp(db, config) {
     if (err.code === "23505")
       return res.status(409).json({ error: "Dữ liệu đã tồn tại." });
     if (err.type === "entity.too.large")
-      return res.status(413).json({ error: "Dữ liệu quá lớn (tối đa 2 MB)." });
+      return res.status(413).json({ error: "Dữ liệu quá lớn (tối đa " + (req.path.endsWith("/import") ? 12 : 2) + " MB)." });
     if (err instanceof SyntaxError && "body" in err)
       return res.status(400).json({ error: "JSON không đúng cú pháp." });
     const status = err.status || 500;

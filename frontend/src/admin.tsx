@@ -39,6 +39,7 @@ import {
   FileText,
 } from "lucide-react";
 import { api, date, useLoad } from "./api";
+import { hasInlineImages, jsonFiles, preparePreview, readExamFiles } from "./exam-json";
 import { PdfExport } from "./pdf-export";
 import { formatFileSize, DocumentViewerModal, SUBJECT_ICON_MAP } from "./documents";
 import {
@@ -590,46 +591,27 @@ function ManageExams() {
       setBusy(false);
     }
   }
-  async function handleImportJson(file: File) {
-    if (file.size > 2 * 1024 * 1024) {
-      setIssue(new Error("File JSON tối đa 2 MB."));
-      return;
-    }
+  async function handleImportJson(files: File[]) {
     setIssue(null);
     setMessage("");
     setBusy(true);
     try {
-      const text = await file.text();
-      let rawData: unknown;
-      try {
-        rawData = JSON.parse(text);
-      } catch {
-        throw new Error("File tải lên không phải là định dạng JSON hợp lệ.");
-      }
-
-      const items = Array.isArray(rawData) ? rawData : [rawData];
-      if (items.length === 0) {
-        throw new Error("File JSON rỗng, không chứa đề thi nào.");
-      }
-
-      let successCount = 0;
-      let lastTitle = "";
-      for (const item of items) {
-        const normalized = normalizeExamPayload(item);
+      const items = await readExamFiles(files, true);
+      if (items.length > 1 || items.some(hasInlineImages)) {
+        await api("/admin/exams/import", "POST", items);
+      } else {
         await api("/admin/exams", "POST", {
-          content: normalized,
+          content: items[0],
           status: "published",
         });
-        successCount++;
-        lastTitle = normalized.title;
       }
 
       setRevision((n) => n + 1);
       setPage(1);
       const titleInfo =
-        items.length === 1 && lastTitle ? ` "${lastTitle}"` : "";
+        items.length === 1 ? ` "${items[0].title}"` : "";
       setMessage(
-        `Đã nhập và lưu thành công ${successCount} đề thi${titleInfo} vào cơ sở dữ liệu!`,
+        `Đã nhập và lưu thành công ${items.length} đề thi${titleInfo} vào cơ sở dữ liệu!`,
       );
     } catch (e) {
       setIssue(e);
@@ -642,7 +624,7 @@ function ManageExams() {
     setMessage("");
     setBusy(true);
     try {
-      const payload = contentToSave || normalizeExamPayload(JSON.parse(raw));
+      const payload = await preparePreview(normalizeExamPayload(contentToSave || JSON.parse(raw)));
       await api(
         `/admin/exams${editing && editing !== "new" ? `/${editing}` : ""}`,
         editing === "new" ? "POST" : "PUT",
@@ -666,19 +648,19 @@ function ManageExams() {
           <label
             className="button secondary small upload-label"
             style={{ margin: 0, cursor: busy ? "not-allowed" : "pointer" }}
-            title="Chọn file JSON đề thi để lưu trực tiếp vào cơ sở dữ liệu"
+            title="Chọn một tệp JSON và các ảnh PNG, JPEG hoặc WebP đi kèm"
           >
             <Upload size={16} />
             Nhập JSON vào database
             <input
               type="file"
-              accept="application/json,.json"
+              accept={jsonFiles}
+              multiple
               disabled={busy}
               onChange={async (e) => {
-                const f = e.target.files?.[0];
-                if (!f) return;
-                await handleImportJson(f);
+                const files = Array.from(e.target.files || []);
                 e.target.value = "";
+                if (files.length) await handleImportJson(files);
               }}
             />
           </label>
@@ -697,6 +679,11 @@ function ManageExams() {
           </button>
         </div>
       </div>
+      <p className="hint">
+        Khối ảnh dùng <code>{'{"type":"image","value":"hinh.png"}'}</code> hoặc
+        chuỗi Base64 trong <code>value</code>. Chọn ảnh cùng tệp JSON nếu dùng
+        tên tệp. Hỗ trợ PNG, JPEG và WebP, tối đa 2 MB mỗi ảnh và 12 MB sau khi nhúng.
+      </p>
       <form
         className="search-box"
         onSubmit={(e) => {

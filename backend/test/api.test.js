@@ -31,6 +31,69 @@ async function setup() {
   return { db, guest, other, exam, post, put, del };
 }
 
+test("JSON import stores shared images once, keeps previews private and publishes an entire batch atomically", async (t) => {
+  const { db, guest, other, post } = await setup();
+  t.after(() => db.end());
+  const base64 =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+  const image = {
+    type: "image",
+    value: "data:image/png;base64," + base64,
+    alt: "Hình 1",
+  };
+  const content = structuredClone(sampleExam);
+  const q = content.questions[0];
+  q.prompt.push(image);
+  q.options[0].content.push(image);
+  q.explanation.push(image);
+  content.questions
+    .find((q) => q.type === "true_false")
+    .statements[0].content.push(image);
+  const path = "/api/admin/exams/import";
+  await post(guest, path).send([content]).expect(401);
+  const preview = (
+    await post(guest, "/api/contributions/import").send([content]).expect(200)
+  ).body.content;
+  const imageId = preview.questions[0].prompt.at(-1).asset_id;
+  assert.equal(
+    preview.questions[0].options[0].content.at(-1).asset_id,
+    imageId,
+  );
+  assert.equal(preview.questions[0].explanation.at(-1).asset_id, imageId);
+  assert.equal(
+    preview.questions
+      .find((q) => q.type === "true_false")
+      .statements[0].content.at(-1).asset_id,
+    imageId,
+  );
+  await other.get("/api/assets/" + imageId).expect(404);
+  await guest.get("/api/assets/" + imageId).expect(200);
+  await post(guest, "/api/auth/login")
+    .send({ email: "admin@example.com", password: "test-password-123" })
+    .expect(200);
+  const count = async (table) =>
+    Number((await db.query("SELECT count(*) FROM " + table)).rows[0].count);
+  const before = await count("exams");
+  assert.equal(await count("assets"), 1);
+  const bad = structuredClone(content);
+  bad.questions[0].prompt.at(-1).value = "data:image/jpeg;base64," + base64;
+  await post(guest, path).send([content, bad]).expect(400);
+  assert.equal(await count("exams"), before);
+  assert.equal(await count("assets"), 1);
+  const result = await post(guest, path).send([content, content]).expect(201);
+  assert.equal(result.body.ids.length, 2);
+  assert.equal(await count("assets"), 2);
+  const published = (
+    await other.get("/api/exams/" + result.body.ids[0]).expect(200)
+  ).body.content;
+  const stored = published.questions[0].prompt.at(-1);
+  assert.ok(stored.asset_id);
+  assert.equal(stored.value, undefined);
+  await other
+    .get("/api/assets/" + stored.asset_id)
+    .expect("Content-Type", /image\/png/)
+    .expect(200);
+});
 test("admins delete multiple exams and clean up questions from database while keeping attempts", async () => {
   const { db, guest, other, exam, post, put } = await setup();
   try {

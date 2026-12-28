@@ -496,18 +496,24 @@ export function normalizeExamPayload(data: any): ExamContent {
 
           const normalizeBlocks = (val: any, allowEmptyArray = false): Block[] => {
             let list: Block[] = [];
+            if (val?.type === "image") val = [val];
             if (Array.isArray(val)) {
-              list = val.map((b) =>
-                typeof b === "string"
-                  ? { type: "text", value: b }
-                  : {
-                      type: b?.type || "text",
-                      value: b?.value || "",
-                      language: b?.language,
-                      asset_id: b?.asset_id,
-                      alt: b?.alt,
-                    },
-              );
+              list = val.map((b) => {
+                if (typeof b === "string") return { type: "text", value: b };
+                if (b?.type === "image") {
+                  const source = b.value || b.base64 || b.data || b.data_url || b.src || b.url || b.file || b.filename;
+                  return {
+                    type: "image",
+                    alt: b.alt?.trim() || "Hình minh họa câu hỏi",
+                    ...(source ? { value: source } : { asset_id: b.asset_id }),
+                  };
+                }
+                return {
+                  type: b?.type || "text",
+                  value: b?.value || "",
+                  ...(b?.type === "code" ? { language: b.language } : {}),
+                };
+              });
             } else if (typeof val === "string" && val.trim().length > 0) {
               list = [{ type: "text", value: val }];
             }
